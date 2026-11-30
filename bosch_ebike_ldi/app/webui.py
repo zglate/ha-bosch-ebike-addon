@@ -454,7 +454,7 @@ function statsCard(b) {
 }
 function rideCard(b) {
   // The last activity on the bike's ride computer that actually moved (the
-  // bike opens a new, empty one each time it wakes); null until one is seen.
+  // bike resets its activity at midnight by default); null until one is seen.
   const r = b.ride || {}, m = b.mcsp || {};
   if (!b.ride) return null;
   const odo = r.end_odometer_m ?? m.odometer_m;

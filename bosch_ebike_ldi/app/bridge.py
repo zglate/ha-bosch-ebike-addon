@@ -1769,10 +1769,11 @@ class EbikeBridge:
         return best[1] if best else None
 
     def _ride_for_page(self, addr: str, mcsp_values: dict) -> dict | None:
-        """The bike's ride computer holds only its current activity, and the
-        bike opens a new, empty one whenever it wakes (also every ~2 h on the
-        charger), so a reading on the charger is usually empty. Keep the last
-        activity that actually moved; None until one is seen."""
+        """The bike's ride computer holds only its current activity, which it
+        resets by its automatic-reset setting (0x2250; "midnight" on the first
+        real bike) and stamps at the next wake, so a reading the morning after
+        a ride is empty. Keep the last activity that actually moved; None
+        until one is seen."""
         ride = mcsp_values.get("ride") or {}
         odo, start = mcsp_values.get("odometer_m"), ride.get("start_odometer_m")
         moved = (ride.get("moving_seconds") or 0) > 0 or (

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Correction to 0.9.1: the bike doesn't start a new activity on every wake.
+  It resets it by its automatic-reset setting (the first real bike reports
+  "midnight"), so a ride's jumps and other tricks can be read later the same
+  day, for example at plug-in. Docs and comments updated.
+- Checked against Home Assistant 2026.12's reduced app capabilities: the
+  full test suite passes with NET_RAW, MKNOD, AUDIT_WRITE and SETFCAP dropped
+  (the add-on uses BlueZ over D-Bus only; no ingress headers, no multicast, no
+  build.yaml).
+
 ## 0.9.6 – pairing without the detours
 
 - **A refused connection is explained on the page:** the bike takes one
