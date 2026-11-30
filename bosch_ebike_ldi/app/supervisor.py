@@ -159,8 +159,9 @@ Put the bike in pairing mode (switch it on, don't ride):
 - **System Controller only:** hold its **on/off button for more than 3 \
 seconds** and let go when the **top bar of its charge indicator flashes blue**.
 
-Then press the same button again on {bridge} (**This is my bike**, or **Use \
-this one** under Replace controller).
+Then press the same button again on {bridge} (**This is my bike**, **Pair \
+again**, or **Use this one** under Replace controller). If the Flow app is open \
+on your phone, close it first: the bike takes one such connection at a time.
 """
 
 MCSP_CHECK = """\

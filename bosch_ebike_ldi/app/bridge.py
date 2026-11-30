@@ -426,6 +426,11 @@ class EbikeBridge:
         self._mqtt.aliases = {a: s["ha_id"] for a, s in self._explorer_state.items()
                               if isinstance(s, dict) and s.get("ha_id")}
         self._replacing: dict[str, str] = {}         # new address -> bike it replaces
+        self._repairing: set[str] = set()            # bikes waiting to pair again
+        # Connections the bike turned down since its last good one. Usually
+        # the Flow app holds the bike (it takes one phone-style link at a
+        # time); only repeated refusals suggest pairing again.
+        self._trouble: dict[str, dict] = {}
         self._advert_names: dict[str, str] = {}      # address -> advertised name
 
     # ── BlueZ helpers ─────────────────────────────────────────────────────────
@@ -617,7 +622,10 @@ class EbikeBridge:
         mgr.RegisterAdvertisement(
             ADV_PATH, {},
             reply_handler=registered,
-            error_handler=lambda e: log.error("RegisterAdvertisement failed: %s", e),
+            # AlreadyExists: an earlier registration of the same advert landed
+            # first; it is advertising, so nothing is wrong.
+            error_handler=lambda e: (log.debug if "AlreadyExists" in str(e) else log.error)(
+                "RegisterAdvertisement: %s", e),
         )
         return adv
 
@@ -822,6 +830,12 @@ class EbikeBridge:
             log.info("Paired with %s", addr)
             if addr in self._replacing:
                 self._finish_replace(self._replacing.pop(addr), addr)
+            if addr in self._repairing:
+                self._repairing.discard(addr)
+                log.warning("[%s] Paired again. Opening pairing so the Flow app can add "
+                            "this app for live data", addr)
+                self._capture.event("paired_again", address=addr)
+                self.start_pairing()
             supervisor.dismiss(f"pair_{addr.replace(':', '').lower()}")
             if self._selected == addr:
                 self._selected = None
@@ -851,6 +865,7 @@ class EbikeBridge:
             log.warning("Pairing with %s failed: %s", addr, exc.get_dbus_name())
             self._capture.event("pair_failed", address=addr, error=str(exc))
             self._cancel_replace(addr, "pairing failed")
+            self._repairing.discard(addr)
             supervisor.notify(f"pair_{addr.replace(':', '').lower()}",
                               "Bosch eBike: pairing failed",
                               supervisor.PAIRING_FAILED.format(
@@ -1192,6 +1207,7 @@ class EbikeBridge:
         self._bikes[bike_addr]["char_path"] = char_path or device_path
         # Did we open this link (central connect), or did the bike (LDI)?
         self._bikes[bike_addr]["central"] = self._opened_by_us(device_path)
+        self._trouble.pop(bike_addr, None)          # a good connection: no trouble
         if char_path and not self._bikes[bike_addr]["central"]:
             # The bike connects to us for LDI: never open central links to it
             # automatically (only "Connect like the Flow app" does, with LDI paused).
@@ -1199,6 +1215,11 @@ class EbikeBridge:
             if not state.get("ldi_accessory"):
                 state["ldi_accessory"] = True
                 self._save_state()
+            if self._window_open():
+                # Live data works: the Flow app step is done, stop being discoverable.
+                log.info("[%s] Live data connected: closing the pairing window", bike_addr)
+                self._pairing_until = 0.0
+                self._pairing_window_elapsed()
         if self._window is not None and self._window["addr"] == bike_addr:
             self._window.setdefault("connected_at", time.monotonic())
             self._window["phase"] = ("connected (opened by the add-on)"
@@ -1545,6 +1566,7 @@ class EbikeBridge:
             log.warning("Pair selected bike: %s wasn't heard within %d s; nothing paired",
                         addr, PAIR_WAIT_SEC)
             self._cancel_replace(addr, "not heard")
+            self._repairing.discard(addr)
             self._capture.event("pair_wait_expired", address=addr)
             supervisor.notify(f"pair_{addr.replace(':', '').lower()}",
                               "Bosch eBike: pairing didn't start",
@@ -1817,7 +1839,12 @@ class EbikeBridge:
                     "battery": identity.get("Battery", {}).get("productName"),
                     "last_read": memory.get("mcsp_window"),
                     "last_good": last_good,
-                    "live_setup": bool(memory.get("ldi_accessory") or bike.get("ldi")),
+                    # Only the bike's own live-data link counts (not our readings).
+                    "live_setup": bool(memory.get("ldi_accessory")),
+                    "live_now": bool(bike.get("char_path") and bike.get("ldi")
+                                     and not bike.get("central")),
+                    "trouble": (self._trouble.get(addr) or {}).get("count", 0),
+                    "repairing": addr in self._repairing,
                     "stats": stats.summary(memory.get("history") or {}, (
                         saved.get("mcsp", {}).get("system_usable_energy")
                         or (bike.get("mcsp_state") or {}).get("system_usable_energy")
@@ -1838,6 +1865,7 @@ class EbikeBridge:
                 "sounds": bool(self._cfg.get("sounds")),
                 "tune": self._tune_summary(),
                 "pairing_open": self._window_open(),
+                "pairing_left": max(0, int(self._pairing_until - time.monotonic())),
                 "waiting_for": next(iter(self._armed), None),
                 "adding": sorted(self._consented - self._known_bikes),
                 "reads": bool(self._mcsp_connect and self._use_mcsp),
@@ -1868,6 +1896,8 @@ class EbikeBridge:
                 self.forget_bike(addr)
             elif action == "test_sound" and addr in self._known_bikes:
                 self._test_sound(addr, str(params.get("step", "")))
+            elif action == "repair" and addr in self._known_bikes:
+                self._repair(addr)
             elif action == "replace" and addr in self._known_bikes:
                 self._start_replace(addr, str(params.get("new_address", "")).upper())
             elif action == "settings" and addr in self._known_bikes:
@@ -2004,6 +2034,40 @@ class EbikeBridge:
         w = self._window
         if w is not None and w["addr"] == addr:
             w["sound_waiting"] = False
+
+    # ── Pair again: same bike, same address, fresh pairing ───────────────────
+    def _repair(self, addr: str) -> None:
+        """Drop this bike's pairing with the Pi and pair it again, keeping its
+        name, history and Home Assistant entities. Only this address is paired
+        (not whatever Bosch bike is in pairing mode nearby). Afterwards the
+        pairing window opens so the Flow app can add this app for live data."""
+        if self._window is not None:
+            self._end_window("pairing again")
+        path = (self._bikes.get(addr) or {}).get("device_path") or self._find_device(addr) \
+            or self._device_path(addr)
+        if addr in self._bikes:
+            self._mark_offline(addr)
+        try:
+            dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, self._adapter_path),
+                           ADAPTER_IFACE).RemoveDevice(path)
+        except dbus.DBusException as exc:
+            log.info("[%s] No pairing to remove: %s", addr, exc.get_dbus_name())
+        memory = self._explorer_state.setdefault(addr, {})
+        for key in ("ldi_accessory", "ldi_link_silent", "mcsp_central_ok"):
+            memory.pop(key, None)                # facts about the old pairing
+        self._save_state()
+        self._trouble.pop(addr, None)
+        self._connect_fails.pop(addr, None)
+        self._repairing.add(addr)
+        self._consented.add(addr)
+        self._armed[addr] = time.monotonic() + PAIR_WAIT_SEC
+        log.warning("[%s] Pairing again: waiting up to %d s for the bike in pairing mode",
+                    addr, PAIR_WAIT_SEC)
+        self._capture.event("pair_again_start", address=addr)
+        if self._adapter_path and not self._adopting:
+            self._start_scan(PAIR_WAIT_SEC)
+        GLib.timeout_add_seconds(PAIR_WAIT_SEC + 1, self._pair_wait_elapsed, addr)
+        self._refresh_bike(addr)
 
     # ── Replace controller: same bike, new Bluetooth address ────────────────
     # Fitting a new display or System Controller (e.g. a Kiox 400C) can move
@@ -2484,16 +2548,18 @@ class EbikeBridge:
         else:
             self._connect_fails[bike_addr] = self._connect_fails.get(bike_addr, 0) + 1
             n = self._connect_fails[bike_addr]
+            trouble = self._trouble.setdefault(bike_addr, {"count": 0, "since": datetime.now(
+                timezone.utc).isoformat(timespec="seconds")})
+            trouble["count"] += 1
             log.warning(
-                "Pre-resolve disconnect for %s (%d/%d) — possible stale bond",
-                bike_addr, n, STALE_BOND_THRESHOLD,
-            )
+                "The bike turned the connection down (%d in a row): usually the Flow app "
+                "is connected to it", trouble["count"])
             self._capture.event("pre_resolve_disconnect", bike=bike_addr, count=n)
             if n >= STALE_BOND_THRESHOLD:
                 # Never remove a bond automatically (a busy bike or a refused
-                # central connection looks the same). Tell the user instead.
-                log.warning("[%s] Looks like a stale bond. If the bike won't reconnect, "
-                            "press 'Forget paired bikes' and pair it again.", bike_addr)
+                # central connection looks the same). The page offers Pair again.
+                log.warning("[%s] Connections keep being turned down. If it continues with "
+                            "the Flow app closed, use Pair again on the bike's page.", bike_addr)
                 self._capture.event("stale_bond_suspected", bike=bike_addr, count=n)
                 self._connect_fails[bike_addr] = 0
 

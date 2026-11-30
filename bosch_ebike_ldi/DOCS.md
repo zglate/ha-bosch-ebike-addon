@@ -126,7 +126,7 @@ datapoint once, gently paced, and pauses if the bike moves (`mcsp_sweep`).
 - Connects to a Bosch bike that isn't yours (it logs it and moves on).
 - Holds your bike: a check lets go within seconds unless the bike is
   charging, and a full reading lasts at most 5 minutes.
-- Removes a pairing by itself (only **Remove** or **Forget paired bikes**
+- Removes a pairing by itself (only **Remove**, **Pair again** or **Forget paired bikes**
   does).
 - Sends more than 4 requests at a time, at least 25 ms apart; it backs off if
   the bike says it's overloaded.
@@ -263,15 +263,21 @@ still, and the Flow app closed.
 yours.
 
 **Pairing fails, or the Flow app never finds the accessory.**
-1. Press **Start pairing** on the page and retry within 5 minutes.
+1. Press **Start pairing** on the page (Live bike data) and retry while it
+   counts down; it closes by itself once live data arrives.
 2. Remove any old entry for this app ("HA eBike Bridge", "Home Assistant
    Reader" or "Accessory") under Components in the Flow app.
 3. To check whether Home Assistant's Bluetooth integration is in the way:
    Settings → Devices & services → Bluetooth → the adapter → ⋮ → Disable,
    restart this add-on, pair again, then re-enable it.
 
-**"Looks like a stale bond".** The bike connected and dropped repeatedly. If
-it won't reconnect, press **Forget paired bikes** and pair again.
+**"The bike turned the connection down".** The bike takes one phone-style
+connection at a time, so this usually means the Flow app is connected to it
+(also during a firmware update). Close the Flow app and try again. If it
+keeps happening with the Flow app closed, for example after you removed and
+re-added the bike in the Flow app, use **Pair again** (the page offers it, and
+it's in Bike settings): it keeps the bike's name, history and Home Assistant
+entities, pairs only that bike, then opens pairing for the Flow app step.
 
 **The Flow app can't connect.** Only possible during a check (a few seconds
 when the bike wakes up) or a full reading (at most 5 minutes); retry once.

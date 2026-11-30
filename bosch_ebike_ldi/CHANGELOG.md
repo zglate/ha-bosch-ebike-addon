@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.6 – pairing without the detours
+
+- **A refused connection is explained on the page:** the bike takes one
+  phone-style connection at a time, so it usually means the Flow app (or a
+  firmware update in it) is holding the bike: close the Flow app and retry.
+  "Possible stale bond" is gone from the log.
+- **Pair again**, on the bike's page and in Bike settings: drops just this
+  bike's pairing with the Pi and pairs it again, keeping its name, history and
+  Home Assistant entities. Only that bike is paired, not another one in
+  pairing mode nearby. The page says how to put the bike in pairing mode
+  (display: Bluetooth screen; System Controller: blue flash). Once paired,
+  pairing opens for the Flow app step. Offered automatically after three
+  refused connections in a row. No more trips to the Bosch eBike Bridge
+  device.
+- **The pairing window counts down and closes itself** as soon as the bike's
+  live data arrives, instead of staying open for the full 5 minutes.
+- **"Live bike data · set up" now means it really is**: only the bike's own
+  live-data link counts, not the add-on's readings. The status line says
+  "Live data" while it's streaming.
+- A harmless "RegisterAdvertisement: AlreadyExists" is no longer logged as an
+  error.
+
 ## 0.9.5 – never hold the bike after a restart
 
 - **Fixed: the add-on could hold the bike indefinitely** ("Connected ·

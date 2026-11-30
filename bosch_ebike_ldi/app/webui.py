@@ -29,7 +29,7 @@ PORT = int(os.environ.get("BOSCH_WEBUI_PORT", 8099))           # = ingress_port
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1"}
 RUN_NAME = re.compile(r"^run-\d{8}-\d{6}(-\d+)?$")
 ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings", "replace",
-           "test_sound"}
+           "test_sound", "repair"}
 _ZIP_LOCK = threading.Lock()     # one zip at a time: a run can be large
 
 
@@ -374,8 +374,10 @@ const ringSub = b => current(b) ? (charging(b) ? "charging" : null)
 const hasDetails = b => b.mcsp.battery_health != null || b.mcsp.charge_cycles != null;
 
 function status(b) {
+  if (b.repairing) return ["busy", "Pairing again: waiting for the bike…"];
   if (b.reading) return ["busy", "Reading full details…"];
-  if (b.live) return ["live", charging(b) ? "Connected · charging" : "Connected"];
+  if (b.live) return ["live", (b.live_now ? "Live data" : "Connected") +
+    (charging(b) ? " · charging" : "")];
   const seen = ago(b.last_seen);
   return ["", seen ? "Not connected · seen " + seen : "Not seen yet"];
 }
@@ -394,7 +396,8 @@ function problem(b) {
   let why = "it didn't finish";
   if (o.startsWith("no advertisement")) why = "nothing heard from the bike. Switch it on near " +
     "Home Assistant and try again";
-  else if (o.startsWith("connect failed")) why = "couldn't connect. Close the Flow app and try again";
+  else if (o.startsWith("connect failed")) why = "the bike turned the connection down. That " +
+    "usually means the Flow app is connected to it: close the Flow app and try again";
   else if (o.includes("sent nothing")) why = "the bike didn't answer";
   else if (o.includes("reconnected for LDI")) why = "the bike reconnected for live data first; try again";
   return "Reading full details " + ago(r.at) + " didn't work: " + why + ".";
@@ -516,6 +519,12 @@ function bikePage(b) {
       $("div", {class: "pill " + cls}, $("span", {class: "d"}), text),
       $("div", {class: "fresh"}, freshness(b)),
       issue ? $("div", {class: "alert"}, icon("info"), issue) : null,
+      b.repairing ? pairingModeHelp(b) : (b.trouble >= 3 ? $("div", {class: "alert"}, icon("info"),
+        $("div", {}, "The bike has turned down " + b.trouble + " connections in a row. If the Flow " +
+          "app is closed and it keeps happening, the bike may have lost its pairing with this app " +
+          "(for example after removing and re-adding it in the Flow app). ",
+          $("button", {style: "margin-top:8px", disabled: busy,
+                       onclick: () => act("repair", {address: b.address})}, "Pair again"))) : null),
       remoteLow ? $("div", {class: "alert"}, icon("info"), "Remote battery low (" +
         m.remote_battery + "%): replace the remote's coin cell soon.") : null,
       $("div", {class: "cta"},
@@ -604,16 +613,20 @@ function bikePage(b) {
         "whenever it's on or charging: charge and charger in real time, so “full in about…”, the " +
         "fully-charged notice and the charging history are accurate; and while riding, speed, cadence " +
         "and your pedalling power."),
+      b.live_now ? $("p", {class: "small"}, $("b", {}, "Working: the bike is sending live data now.")) : null,
       $("p", {class: "small"}, b.live_setup
         ? "If it stopped, for example after fitting a new display or controller, add this app in the " +
           "Flow app again. If it's still listed under Components but not working, remove that entry first:"
         : "To set it up, add this app as an accessory in the Flow app:"),
       $("ol", {class: "small", style: "margin:0 0 14px;padding-left:20px"},
-        $("li", {}, "Press Start pairing below (it stays open for 5 minutes)."),
+        $("li", {}, "Press Start pairing below (it stays open for 5 minutes, and closes by itself " +
+          "once live data arrives)."),
         $("li", {}, "In the Flow app: your bike → Settings → Components → Add new device."),
         $("li", {}, "Pick “" + (S.bridge_name || "Home Assistant Reader") + "”.")),
       $("button", {disabled: busy || S.pairing_open, onclick: () => act("start_pairing")},
-        S.pairing_open ? "Pairing open" : "Start pairing")));
+        S.pairing_open ? "Pairing open · " + mmss(S.pairing_left) + " left" : "Start pairing"),
+      S.pairing_open ? $("div", {class: "hint", style: "margin-top:8px"},
+        "Now add “" + (S.bridge_name || "Home Assistant Reader") + "” in the Flow app.") : null));
 
   const settings = $("details", {class: "card more"},
     $("summary", {}, icon("gear"), "Bike settings", $("span", {class: "chev"}, icon("chev"))),
@@ -637,11 +650,35 @@ function bikePage(b) {
           }}, "Remove this bike"),
       $("div", {class: "hint", style: "margin-top:10px"}, "Bluetooth address " + b.address),
       $("div", {class: "sep"}),
+      $("div", {style: "font-weight:600;margin-bottom:4px"}, "Pair again"),
+      $("div", {class: "hint", style: "margin-bottom:6px"},
+        "If the bike keeps turning this app down with the Flow app closed, for example after you " +
+        "removed and re-added the bike in the Flow app. Keeps the name, history and Home Assistant " +
+        "entities. Afterwards add this app in the Flow app again for live data."),
+      b.repairing ? $("div", {class: "pill busy"}, $("span", {class: "d"}), "Waiting for the bike…")
+        : $("button", {disabled: busy, onclick: () => act("repair", {address: b.address})}, "Pair again"),
+      $("div", {class: "sep"}),
       replaceBox(b)));
 
   return [S.bikes.length > 1 ? $("button", {class: "ghost", style: "margin:-6px 0 10px -8px",
       onclick: () => go("")}, icon("back"), "All bikes") : null,
     hero, stats, messages, cols, live, soundBox(b), settings, debugBox()];
+}
+
+const mmss = s => Math.floor((s || 0) / 60) + ":" + String((s || 0) % 60).padStart(2, "0");
+
+// While pairing again: how to put this bike in pairing mode.
+function pairingModeHelp(b) {
+  const display = /kiox|purion|intuvia|nyon/i.test(((b.firmware || []).find(f =>
+    f.title === "Controller") || {}).product || "");
+  return $("div", {class: "alert"}, icon("info"), $("div", {},
+    $("b", {}, "Put the bike in pairing mode now. "),
+    display ? "Switch it on and open the display's Bluetooth / pairing screen (hold the on/off " +
+      "button for more than 3 seconds)."
+      : "Switch it on, hold the System Controller's on/off button for more than 3 seconds until " +
+        "the top bar flashes blue.",
+    " This app pairs as soon as it hears the bike (up to 3 minutes), then opens pairing for the " +
+    "Flow app step under Live bike data."));
 }
 
 // Sound test (option `sounds`): Bosch's own sound, one test tone (its length
@@ -709,7 +746,7 @@ function replaceBox(b) {
       " (e.g. a Kiox 400C), when the bike starts showing up as a new device. ",
       $("b", {}, "Adding a second eBike? Don't use this"), ": use Add another bike instead. " +
       "Replacing keeps this bike's name, history and Home Assistant entities and unpairs " +
-      b.address + ". Do it before Start pairing; if live data stops afterwards, add this " +
+      b.address + ". If live data stops afterwards, add this " +
       "app in the Flow app again (Live bike data, above)."),
     list);
 }

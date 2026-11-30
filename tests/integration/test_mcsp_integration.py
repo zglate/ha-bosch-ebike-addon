@@ -1127,3 +1127,57 @@ def test_a_silent_live_data_link_is_kept(harness):
     wait_for(lambda: "not answering" in status(harness).get("state", ""), "silent", timeout=60)
     time.sleep(2)
     assert not harness.state()["disconnect_calls"]
+
+
+# ── Pairing made smooth: refused connections, Pair again, the window ────────
+
+def test_refused_connections_show_on_the_page_but_remove_nothing(harness):
+    harness.control.AddBondedBike(BIKE)
+    harness.start_bridge(open_pairing_on_start=False)
+    for _ in range(3):  # connects that drop before services resolve
+        harness.control.Connect(BIKE, True, False, dbus.ByteArray(b""))
+        harness.control.Disconnect(BIKE)
+    bike = wait_for(lambda: (b := next(iter(page_state_now().get("bikes", [])), None))
+                    and b.get("trouble", 0) >= 3 and b, "trouble on the page")
+    assert bike["repairing"] is False
+    assert harness.state()["removed_devices"] == []
+
+
+def test_pair_again_keeps_the_bike_and_pairs_only_that_address(harness):
+    harness.control.AddBondedBike(BIKE)
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": VALUES}))
+    harness.start_bridge(open_pairing_on_start=False, env={"BOSCH_SCAN_FOR_SEC": "3"})
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    page_action({"action": "settings", "address": BIKE, "name": "Range CX", "battery_wh": 800})
+    wait_for(lambda: page_state_now()["bikes"][0]["name"] == "Range CX", "named")
+
+    page_action({"action": "repair", "address": BIKE})
+    wait_for(lambda: page_state_now()["bikes"][0]["repairing"], "waiting for the bike")
+    assert any(p.endswith(BIKE.replace(":", "_")) for p in harness.state()["removed_devices"])
+    harness.control.Advertise(NEW_BIKE, READY, False)          # someone else's bike nearby
+    harness.control.Advertise(BIKE, READY, False)              # ours, in pairing mode
+    state = wait_for(lambda: (s := page_state_now()) and s.get("pairing_open") and s,
+                     "paired again, pairing open for the Flow app", timeout=30)
+    assert [(b["address"], b["name"]) for b in state["bikes"]] == [(BIKE, "Range CX")]
+    assert state["bikes"][0]["repairing"] is False
+    assert not any(c.endswith(NEW_BIKE.replace(":", "_")) for c in harness.state()["pair_calls"])
+
+
+def test_the_pairing_window_closes_when_live_data_arrives(harness):
+    harness.control.AddBondedBike(BIKE)
+    harness.start_bridge(open_pairing_on_start=False)
+    page_action({"action": "start_pairing"})
+    wait_for(lambda: page_state_now().get("pairing_open"), "window open")
+    assert page_state_now()["pairing_left"] > 30          # the harness window is 60 s
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))   # the bike's LDI link
+    wait_for(lambda: not page_state_now().get("pairing_open"), "window closed", timeout=10)
+    bike = page_state_now()["bikes"][0]
+    assert bike["live_now"] and bike["live_setup"]
+
+
+def test_an_add_on_reading_doesnt_count_as_live_data_set_up(harness):
+    harness.control.EnableMcsp(BIKE, bike_values(charging=True))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    assert window_end(harness, timeout=60)["outcome"] == "replies"
+    assert page_state_now()["bikes"][0]["live_setup"] is False
