@@ -458,9 +458,12 @@ def test_the_whole_journey_from_no_bike_to_firmware(harness):
         harness.start_bridge(open_pairing_on_start=False, firmware_page=page.url,
                              env={"SUPERVISOR_URL": sup.url, "SUPERVISOR_TOKEN": "tok",
                                   "BOSCH_FIRMWARE_FIRST_SEC": "1"})
+        # The add-on let go of the bike on the way out; the bike comes back.
+        assert any(p.endswith(NEW_SLUG.upper()) for p in harness.state()["disconnect_calls"])
+        harness.control.Connect(NEW_BIKE, True, True, dbus.ByteArray(SNAPSHOT))
         wait_for(lambda: sum(e["kind"] == "firmware_versions"
                              for e in harness.capture_events()) >= 2, "second check", timeout=20)
-        wait_for(lambda: harness.mqtt.count(fw_topic) > published + 1, "re-evaluated", timeout=20)
+        wait_for(lambda: harness.mqtt.count(fw_topic) > published + 1, "re-evaluated", timeout=30)
         time.sleep(1)
         assert len(notes(sup, fw_note)) == 1
     finally:
@@ -1101,3 +1104,26 @@ def test_sound_test_plays_bosch_sound_during_its_own_reading(harness):
     assert bike["sound_tests"][0]["sound"] == "Bosch positive"
     calls = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4]
     assert [(m["dst"] & 0x7FFF, m["body"]) for m in calls] == [(0x2289, "0806")]
+
+
+def test_a_link_left_up_by_a_previous_run_is_released_after_reading(harness):
+    """The add-on restarted while its own link to the bike was up. The new run
+    didn't open it, but the bike answers full readings on it, which it only
+    does on links the phone side opened: let go, or the Flow app can't connect."""
+    enable_mcsp(harness)                          # answers on any link (like ours)
+    harness.start_bridge(open_pairing_on_start=False, release_ms=300)
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))
+    wait_for(lambda: any(p.endswith(BIKE.replace(":", "_"))
+                         for p in harness.state()["disconnect_calls"]),
+             "released", timeout=120)
+
+
+def test_a_silent_live_data_link_is_kept(harness):
+    """The bike's own live-data link (no full readings on it) stays up."""
+    enable_mcsp(harness, answers_only_app_links=True)
+    harness.start_bridge(open_pairing_on_start=False, release_ms=300,
+                         env={"BOSCH_MCSP_TIMEOUT_MS": "200"})
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))
+    wait_for(lambda: "not answering" in status(harness).get("state", ""), "silent", timeout=60)
+    time.sleep(2)
+    assert not harness.state()["disconnect_calls"]

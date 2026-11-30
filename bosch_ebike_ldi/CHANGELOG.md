@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.5 – never hold the bike after a restart
+
+- **Fixed: the add-on could hold the bike indefinitely** ("Connected ·
+  charging" for a long time, and the Flow app couldn't connect). If the
+  add-on restarted while its own link to the bike was up, the new run didn't
+  recognise the link as its own and never let go. Now a link the bike answers
+  full readings on is released after reading (the bike only answers those on
+  links the phone side opened), and the add-on drops its own links when it
+  stops.
+
 ## 0.9.4 – sound test (experimental, off by default)
 
 - New options **sounds** (off by default) and **tune**. With it on, a **Sound

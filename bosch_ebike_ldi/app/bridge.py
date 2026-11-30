@@ -1320,6 +1320,15 @@ class EbikeBridge:
             return
         bike = self._bikes.get(addr) or {}
         path = bike.get("device_path")
+        # The bike answers full readings only on a link the phone side opened,
+        # never on the live-data link it opens itself. So a link that answered
+        # is ours even if this run didn't open it (e.g. it was up before an
+        # add-on restart): let go of it too, or the Flow app can't connect.
+        answered = bool((bike.get("mcsp_status") or {}).get("values"))
+        if path and not bike.get("central") and answered:
+            log.info("[%s] This link answers full readings, so the add-on opened it "
+                     "(before a restart?); releasing it", addr)
+            bike["central"] = True
         if not bike.get("central") or not path:
             log.info("[%s] Exploration done; the link was opened by the bike (LDI), "
                      "so it stays up", addr)
@@ -2778,7 +2787,16 @@ class EbikeBridge:
                 self._window["auto"] = True       # (no notification on the way out)
                 self._end_window("app stopped")
             self._set_pairable(self._pairable_initial)  # ADD-ON
-            for addr in self._bikes:
+            for addr, bike in self._bikes.items():
+                # A link the add-on opened must not outlive it: the next run
+                # wouldn't know it's its own, and the Flow app couldn't connect.
+                if bike.get("central") and bike.get("device_path"):
+                    try:
+                        dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, bike["device_path"]),
+                                       DEVICE_IFACE).Disconnect(timeout=3)
+                        log.info("[%s] Released on the way out", addr)
+                    except dbus.DBusException as exc:
+                        log.debug("[%s] Release on shutdown: %s", addr, exc)
                 self._mqtt.publish_availability(addr, False)
                 self._end_session(addr, "add-on stopped")
             self._capture.event("run_stop", signal=signum)
