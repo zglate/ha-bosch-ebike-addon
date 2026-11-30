@@ -211,3 +211,52 @@ def test_the_real_bikes_remote_list_and_battery_replies():
     assert mcsp.remote_battery_level(bytes.fromhex("0a00")) is None
     assert mcsp.remote_battery_level(b"") is None
     assert mcsp.remote_battery_level(bytes.fromhex("0a0308c801")) is None   # 200 %
+
+
+# ── Sounds: one bounded play-sound call, only when the option is on ─────────
+
+def test_a_tune_is_parsed_from_note_names_and_frequencies():
+    assert mcsp.parse_tune("A4:100 C6:200 R:50 1500:10") == [
+        (440, 100), (1047, 200), (0, 50), (1500, 10)]
+
+
+@pytest.mark.parametrize("text", ["", "C6", "H6:100", "C6:0", "C6:5000", "9000:10",
+                                  " ".join(["C6:10"] * 33), " ".join(["C6:2000"] * 5)])
+def test_bad_tunes_are_refused(text):
+    with pytest.raises(ValueError):
+        mcsp.parse_tune(text)
+
+
+def test_play_sound_is_refused_unless_sounds_are_switched_on():
+    body = mcsp.play_sound_body(mcsp.SOUND_POSITIVE)
+    frame = mcsp.request(mcsp.RPC, mcsp.PLAY_SOUND, 1, body)
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, frame)
+    mcsp.check_outgoing(1, frame, sounds=True)
+
+
+def test_only_positive_or_a_bounded_custom_tune_is_allowed():
+    ok = mcsp.play_sound_body(mcsp.SOUND_CUSTOM, [(1000, 1000), (0, 50), (2000, 100)])
+    mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.PLAY_SOUND, 1, ok), sounds=True)
+    bad = [
+        mcsp.play_sound_body(1),                                   # NEGATIVE pattern
+        mcsp.play_sound_body(mcsp.SOUND_CUSTOM),                   # custom without tones
+        mcsp.play_sound_body(mcsp.SOUND_POSITIVE, [(1000, 10)]),   # positive with tones
+        mcsp.play_sound_body(mcsp.SOUND_CUSTOM, [(9000, 10)]),     # too high
+        mcsp.play_sound_body(mcsp.SOUND_CUSTOM, [(1000, 5000)]),   # too long
+        ok + b"\x18\x01",                                          # extra field
+    ]
+    for body in bad:
+        with pytest.raises(mcsp.UnsafeFrame):
+            mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.PLAY_SOUND, 1, body),
+                                sounds=True)
+
+
+def test_sounds_open_no_other_call():
+    """Buzzer, head-unit sound, drive-unit sound: still refused with sounds on."""
+    body = mcsp.play_sound_body(mcsp.SOUND_POSITIVE)
+    for dp in (0x2288, 0x0D2D, 0x0D40, 0x1099, 0x2287):
+        with pytest.raises(mcsp.UnsafeFrame):
+            mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1, body), sounds=True)
+    with pytest.raises(mcsp.UnsafeFrame):                       # a write, not a call
+        mcsp.check_outgoing(1, mcsp.request(mcsp.WRITE, mcsp.PLAY_SOUND, 1, body), sounds=True)

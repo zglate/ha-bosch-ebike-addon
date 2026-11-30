@@ -5,7 +5,8 @@
 
 Data and diagnostics from a Bosch smart system eBike, over the Home Assistant
 host's own Bluetooth adapter. No ESP32 or second Pi needed. Read-only: it
-never changes anything on the bike.
+never changes anything on the bike (an optional, off-by-default sound test
+is the only thing it can send).
 
 ## Requirements
 
@@ -113,11 +114,14 @@ datapoint once, gently paced, and pauses if the bike moves (`mcsp_sweep`).
 
 ## What it never does
 
-- Writes a setting, sends a command, touches eBike Lock, ownership, keys or
-  firmware. Every outgoing MCSP frame is checked against a read-only allowlist
-  before it is sent: reads and subscriptions, plus exactly one call, the
-  getter the Flow app uses for a wireless remote's battery (with nothing but
-  the remote's number). Every other call is refused.
+- Writes a setting, touches eBike Lock, ownership, keys or firmware, or sends
+  a command, with one opt-in exception: with the `sounds` option on, the
+  **Sound test** card can ask the display/controller to play a sound (Bosch's
+  "positive" sound or a tune of up to 32 notes). Every outgoing MCSP frame is
+  checked against an allowlist before it is sent: reads and subscriptions,
+  the getter the Flow app uses for a wireless remote's battery (with nothing
+  but the remote's number), and, only with `sounds` on, that bounded
+  play-sound call. Every other call is refused.
 - Answers the bike's requests with anything but "unsupported".
 - Connects to a Bosch bike that isn't yours (it logs it and moves on).
 - Holds your bike: a check lets go within seconds unless the bike is

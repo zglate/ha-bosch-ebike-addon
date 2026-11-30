@@ -54,7 +54,14 @@ asking, cancels its timers and reports why.
   responses without a body, and one call (RPC): `bleCentralGetBatteryService`
   (`0x2220`) with exactly a remote id as its argument. Anything else raises
   instead of being sent.
-- That call is a getter: the System Controller is a Bluetooth central for
+- With the `sounds` option on (off by default), one more call:
+  `RemoteControl.playSound` (`0x2289`) with exactly Bosch's POSITIVE pattern,
+  or a CUSTOM tune of 1-32 notes (0-8000 Hz, each 1-2000, total 8000 in the
+  bike's unit), in canonical encoding (`mcsp.is_safe_play_sound`). It's sent
+  only from the page's Sound test, inside a reading the user starts. The
+  display's buzzer is the target; the head-unit, drive-unit and raw buzzer
+  calls stay refused.
+- The remote-battery call is a getter: the System Controller is a Bluetooth central for
   wireless remotes (the Mini Remote, on a coin cell), and the Flow app asks it
   for each remote's battery level this way. The remotes come from
   `bleCentralDatabase` (`0x2210`); changes arrive on `0x2221`.

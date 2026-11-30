@@ -168,6 +168,12 @@ class _BikeHooks(Hooks):
     def on_silent(self):
         self._bridge._on_mcsp_silent(self._addr)
 
+    def sounds_allowed(self):
+        return bool(self._bridge._cfg.get("sounds"))
+
+    def on_sound(self, result):
+        self._bridge._on_sound(self._addr, result)
+
 
 # ── Pairing agent ─────────────────────────────────────────────────────────────
 
@@ -1808,6 +1814,8 @@ class EbikeBridge:
                         or (bike.get("mcsp_state") or {}).get("system_usable_energy")
                         or self._battery_wh(addr))),
                     "health_first": memory.get("health_first"),
+                    "sound_tests": memory.get("sound_tests") or [],
+                    "sound_pending": (w or {}).get("sound"),
                     "firmware": fw,
                 })
             self._ui_snapshot = {
@@ -1818,6 +1826,8 @@ class EbikeBridge:
                             "name": self._advert_names.get(a)}
                            for a, b in self._nearby.strangers()],
                 "replacing": {old: new for new, old in self._replacing.items()},
+                "sounds": bool(self._cfg.get("sounds")),
+                "tune": self._tune_summary(),
                 "pairing_open": self._window_open(),
                 "waiting_for": next(iter(self._armed), None),
                 "adding": sorted(self._consented - self._known_bikes),
@@ -1847,6 +1857,8 @@ class EbikeBridge:
                 self.start_pairing()
             elif action == "remove" and addr in self._known_bikes:
                 self.forget_bike(addr)
+            elif action == "test_sound" and addr in self._known_bikes:
+                self._test_sound(addr, str(params.get("step", "")))
             elif action == "replace" and addr in self._known_bikes:
                 self._start_replace(addr, str(params.get("new_address", "")).upper())
             elif action == "settings" and addr in self._known_bikes:
@@ -1912,6 +1924,77 @@ class EbikeBridge:
             self._nearby.heard(addr, entry["path"], entry["rssi"], entry["pairable"], False)
         self._publish_nearby()
         self._refresh_setup()
+
+    # ── Sounds (option `sounds`, off by default) ─────────────────────────────
+    # The only command this add-on can send: RemoteControl.playSound with
+    # Bosch's POSITIVE pattern or a bounded custom tune (mcsp.is_safe_play_sound).
+    TEST_TONE = [(1000, 1000)]          # one tone: its length by ear gives the unit
+
+    def _sound_request(self, step: str):
+        """(pattern, tones, label) for a test step, or None (logged)."""
+        if step == "positive":
+            return mcsp.SOUND_POSITIVE, None, "Bosch positive"
+        if step == "tone":
+            return mcsp.SOUND_CUSTOM, self.TEST_TONE, "test tone (1000 Hz, length 1000)"
+        if step == "tune":
+            try:
+                return mcsp.SOUND_CUSTOM, mcsp.parse_tune(self._cfg.get("tune", "")), "your tune"
+            except ValueError as exc:
+                log.warning("Sound: the tune option isn't usable: %s", exc)
+                return None
+        log.warning("Sound: unknown test %r", step)
+        return None
+
+    def _tune_summary(self) -> dict:
+        text = self._cfg.get("tune", "")
+        if not text:
+            return {"notes": 0, "error": None}
+        try:
+            tones = mcsp.parse_tune(text)
+            return {"notes": len(tones), "length": sum(t[1] for t in tones), "error": None}
+        except ValueError as exc:
+            return {"notes": 0, "error": str(exc)}
+
+    def _test_sound(self, addr: str, step: str) -> None:
+        if not self._cfg.get("sounds"):
+            log.warning("Sound: switched off (option 'sounds')")
+            return
+        if self._sound_request(step) is None:
+            return
+        w = self._window
+        if w is not None and w["addr"] == addr:
+            w["sound"] = step                       # played once the bike answers
+            if w.get("outcome") == "replies":
+                self._window_play_sound(w)
+            return
+        if w is not None:
+            log.info("Sound: a reading of another bike is running; try again afterwards")
+            return
+        self.start_window(addr=addr, reason="sound test")
+        if self._window is not None:
+            self._window["sound"] = step
+
+    def _window_play_sound(self, w: dict) -> None:
+        if w.get("sound_sent") == w.get("sound"):
+            return
+        request = self._sound_request(w["sound"])
+        session = ((self._bikes.get(w["addr"]) or {}).get("explorer") or None)
+        session = getattr(session, "mcsp", None)
+        w["sound_sent"] = w["sound"]
+        if request is None or session is None or not session.play_sound(*request):
+            self._on_sound(w["addr"], {"sound": w["sound"], "status": "not sent",
+                                       "reply": "", "latency_ms": None})
+            return
+        w["sound_waiting"] = True
+
+    def _on_sound(self, addr: str, result: dict) -> None:
+        memory = self._explorer_state.setdefault(addr, {})
+        entry = {**result, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        memory["sound_tests"] = ([entry] + list(memory.get("sound_tests") or []))[:6]
+        self._save_state()
+        w = self._window
+        if w is not None and w["addr"] == addr:
+            w["sound_waiting"] = False
 
     # ── Replace controller: same bike, new Bluetooth address ────────────────
     # Fitting a new display or System Controller (e.g. a Kiox 400C) can move
@@ -2288,7 +2371,10 @@ class EbikeBridge:
             log.info("[%s] The bike answers MCSP on this connection", window["addr"])
             self._capture.event("window_replies", bike=window["addr"])
             self._refresh_bike(window["addr"])
-        if window["outcome"] == "replies" and str(st.get("state", "")).startswith("idle"):
+        if window["outcome"] == "replies" and window.get("sound"):
+            self._window_play_sound(window)
+        if window["outcome"] == "replies" and str(st.get("state", "")).startswith("idle") \
+                and not window.get("sound_waiting"):
             self._end_window("replies")
             return False
         return True

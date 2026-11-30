@@ -41,6 +41,19 @@ configuration:
       When your bike advertises, connect for a few seconds: read everything
       (battery health, cycles, motor hours ...) if it's charging, let go at
       once otherwise so the Flow app gets it. At most once per 10 minutes.
+  sounds:
+    name: Sounds on the bike (experimental)
+    description: >-
+      Off by default. When on, the app's page can play a sound on the
+      display/controller's buzzer: Bosch's own "positive" sound, a test tone,
+      or your tune. This is the only command the app can send the bike; it
+      changes no settings. The buzzer is loud.
+  tune:
+    name: Your tune
+    description: >-
+      Notes as NOTE:LENGTH separated by spaces, e.g. "C6:200 E6:200 G6:400".
+      Notes like C6, F#5 or Bb6, a frequency in Hz, or R for a rest. Up to 32
+      notes; the length unit is the bike's (most likely milliseconds).
   mcsp_sweep:
     name: Datapoint sweep
     description: Read every readable datapoint once per drive-unit firmware.

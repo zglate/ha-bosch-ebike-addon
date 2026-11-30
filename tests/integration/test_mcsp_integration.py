@@ -1068,3 +1068,36 @@ def test_replace_merges_a_controller_already_added_as_a_second_bike(harness):
                      and [x["address"] for x in b] == [NEW_BIKE] and b, "merged")
     assert bikes[0]["name"] == "Range CX"
     assert harness.state()["pair_calls"] == []                   # already paired
+
+
+SOUND_CALLS = {"0x2289": {"0806": "0801"}}          # POSITIVE -> success
+
+
+def test_sound_test_does_nothing_while_sounds_are_off(harness):
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
+                                                 "calls": SOUND_CALLS,
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}])
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    assert page_state_now()["sounds"] is False
+    page_action({"action": "test_sound", "address": BIKE, "step": "positive"})
+    time.sleep(2)
+    assert not [e for e in harness.capture_events() if e["kind"] == "mcsp_window_start"]
+    assert not [m for m in harness.mcsp_log()["messages"] if m["op"] == 4]
+
+
+def test_sound_test_plays_bosch_sound_during_its_own_reading(harness):
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
+                                                 "calls": SOUND_CALLS,
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         sounds=True, env=PEEK)
+    wait_for(lambda: page_state_now().get("sounds"), "sounds on")
+    page_action({"action": "test_sound", "address": BIKE, "step": "positive"})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    bike = wait_for(lambda: (b := next(iter(page_state_now().get("bikes", [])), None))
+                    and b.get("sound_tests") and b, "sound result", timeout=60)
+    assert bike["sound_tests"][0]["status"] == "SUCCESS"
+    assert bike["sound_tests"][0]["sound"] == "Bosch positive"
+    calls = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4]
+    assert [(m["dst"] & 0x7FFF, m["body"]) for m in calls] == [(0x2289, "0806")]

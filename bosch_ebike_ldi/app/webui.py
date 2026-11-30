@@ -28,7 +28,8 @@ PORT = int(os.environ.get("BOSCH_WEBUI_PORT", 8099))           # = ingress_port
 # The Supervisor's ingress proxy; tests connect from localhost.
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1"}
 RUN_NAME = re.compile(r"^run-\d{8}-\d{6}(-\d+)?$")
-ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings", "replace"}
+ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings", "replace",
+           "test_sound"}
 _ZIP_LOCK = threading.Lock()     # one zip at a time: a run can be large
 
 
@@ -640,7 +641,36 @@ function bikePage(b) {
 
   return [S.bikes.length > 1 ? $("button", {class: "ghost", style: "margin:-6px 0 10px -8px",
       onclick: () => go("")}, icon("back"), "All bikes") : null,
-    hero, stats, messages, cols, live, settings, debugBox()];
+    hero, stats, messages, cols, live, soundBox(b), settings, debugBox()];
+}
+
+// Sound test (option `sounds`): Bosch's own sound, one test tone (its length
+// by ear tells the bike's time unit), then the tune from the options.
+function soundBox(b) {
+  if (!S.sounds) return null;
+  const tune = S.tune || {};
+  const step = (key, label, hint, disabled) => $("div", {class: "found"},
+    $("div", {}, $("div", {style: "font-weight:600"}, label), $("div", {class: "small muted"}, hint)),
+    b.sound_pending === key ? $("span", {class: "pill busy", style: "margin:0"}, $("span", {class: "d"}), "Playing…")
+      : $("button", {disabled: busy || disabled || b.sound_pending,
+                     onclick: () => act("test_sound", {address: b.address, step: key})}, "Play"));
+  const results = (b.sound_tests || []).map(r => $("div", {class: "small"},
+    ago(r.at) + ": " + (r.sound || "?") + " → " +
+    (r.status === "SUCCESS" ? "the bike accepted it" : r.status) + (r.reply ? " (reply " + r.reply + ")" : "")));
+  return $("details", {class: "card more", open: true},
+    $("summary", {}, icon("live"), "Sound test", $("span", {class: "muted small", style: "font-weight:400"},
+      "· experimental"), $("span", {class: "chev"}, icon("chev"))),
+    $("div", {class: "body"},
+      $("p", {class: "small", style: "margin-top:0"},
+        "Plays on the display's buzzer. Keep the bike switched on and standing still near Home " +
+        "Assistant, with the Flow app closed; each Play connects like Read full details. " +
+        "The buzzer is loud: keep your head back."),
+      step("positive", "1. Bosch's own sound", "Shows whether the bike plays sounds for this app at all."),
+      step("tone", "2. One test tone", "1000 Hz with length 1000: about 1 second means milliseconds."),
+      step("tune", "3. Your tune", tune.error ? "The tune option has a problem: " + tune.error
+        : tune.notes ? tune.notes + " notes" : "Set a tune in the app's options first.",
+        !tune.notes),
+      results.length ? $("div", {style: "margin-top:10px"}, results) : null));
 }
 
 // Replace controller: a new display or controller (e.g. Kiox 400C) can give

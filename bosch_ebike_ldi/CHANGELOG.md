@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.4 – sound test (experimental, off by default)
+
+- New options **sounds** (off by default) and **tune**. With it on, a **Sound
+  test** card on the bike's page plays, during a reading you start at the
+  bike: Bosch's own positive sound, one test tone (to learn the bike's time
+  unit by ear), and your tune from the options (NOTE:LENGTH, e.g.
+  "C6:200 E6:200 G6:400"). The bike's answer is shown on the card.
+- This is the only command the add-on can send, and only with the option on:
+  the frame guard allows exactly RemoteControl.playSound with Bosch's
+  positive pattern or a tune of up to 32 notes within fixed bounds. Every
+  other call (buzzer, head-unit or drive-unit sounds, settings) stays refused.
+
 ## 0.9.3 – the charge the display shows; pairing help for bikes with a display
 
 - **The full datapoint sweep runs again when the controller changes** (e.g.

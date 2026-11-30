@@ -134,6 +134,8 @@ class Hooks:
     def is_moving(self) -> bool: return False
     def on_release(self) -> None: ...
     def on_silent(self) -> None: ...
+    def sounds_allowed(self) -> bool: return False      # the `sounds` option
+    def on_sound(self, result: dict) -> None: ...
 
 
 class BikeExplorer:
@@ -287,6 +289,7 @@ class McspSession:
         self._deframer, self._seq = mcsp.Deframer(), mcsp.Sequence()
         self._queue: deque = deque()
         self._queued: set = set()         # (op, datapoint, body) waiting or in flight
+        self._sound_labels: dict = {}     # play-sound body -> what it was (for the log)
         self._pending: dict = {}          # (datapoint, seq) -> request dict
         self._outstanding: dict = {}      # phase -> requests not yet finished
         self._timers: set = set()
@@ -498,7 +501,7 @@ class McspSession:
         if self.silent:
             return
         entry = self._table.get(dp)
-        allowed_call = op == mcsp.RPC and dp in mcsp.SAFE_CALLS
+        allowed_call = op == mcsp.RPC and (dp in mcsp.SAFE_CALLS or dp == mcsp.PLAY_SOUND)
         if not allowed_call and (entry is None or not entry.readable):
             self.status["skipped_not_readable"] += 1
             self._capture.event("request_skipped", bike=self.address, id=f"0x{dp:04X}",
@@ -546,7 +549,8 @@ class McspSession:
 
     def _send_frames(self, channel: int, payload: bytes) -> None:
         try:
-            mcsp.check_outgoing(channel, payload)          # read-only, always
+            mcsp.check_outgoing(channel, payload,          # read-only, always (sounds:
+                                sounds=bool(self._call_hook("sounds_allowed", default=False)))
         except mcsp.UnsafeFrame as exc:
             self.status["tx_blocked"] += 1
             self._capture.event("tx_blocked", bike=self.address, channel=channel,
@@ -578,6 +582,12 @@ class McspSession:
         if item is None:
             return
         self.status["timeouts"] += 1
+        if item["op"] == mcsp.RPC and item["dp"] == mcsp.PLAY_SOUND:
+            result = {"sound": self._sound_labels.pop(item.get("body", b""), ""),
+                      "status": "timeout", "reply": "", "latency_ms": None}
+            self._capture.event("sound", bike=self.address, **result)
+            log.info("[%s] Sound %s: no answer", self.address, result["sound"])
+            self._call_hook("on_sound", result)
         self._record(item["dp"], self._source(item), status=None)
         if "first_rx" not in self.status["milestones"]:
             self._silent_timeouts += 1
@@ -709,9 +719,32 @@ class McspSession:
         self._finish(item)
         self._pump()
 
+    def play_sound(self, pattern: int, tones: list | None = None, label: str = "") -> bool:
+        """Ask the display/controller to play a sound (only with the `sounds`
+        option; the frame guard refuses it otherwise)."""
+        if self.silent or not self._call_hook("sounds_allowed", default=False):
+            return False
+        body = mcsp.play_sound_body(pattern, tones)
+        if not mcsp.is_safe_play_sound(body):
+            log.warning("[%s] Sound not sent: outside the allowed bounds", self.address)
+            return False
+        self._sound_labels[body] = label
+        log.info("[%s] Playing sound: %s", self.address, label or pattern)
+        self._enqueue(mcsp.RPC, mcsp.PLAY_SOUND, READ_SOURCE, "sound", body=body, front=True)
+        return True
+
     def _on_call_result(self, item: dict, msg: mcsp.Message, latency: int) -> None:
-        """A wireless remote's battery level (the only call we make)."""
+        """The answer to one of our two calls: a remote's battery, or a sound."""
         body = item.get("body", b"")
+        if item["dp"] == mcsp.PLAY_SOUND:
+            status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
+            result = {"sound": self._sound_labels.pop(body, ""), "status": status_name,
+                      "reply": msg.body.hex(), "latency_ms": latency}
+            self._capture.event("sound", bike=self.address, request=body.hex(), **result)
+            log.info("[%s] Sound %s: %s (reply %s)", self.address, result["sound"],
+                     status_name, msg.body.hex() or "empty")
+            self._call_hook("on_sound", result)
+            return
         remote = 0 if not body else mcsp.remote_ids(b"\x0a" + bytes([len(body)]) + body)[0]
         status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
         level = error = None

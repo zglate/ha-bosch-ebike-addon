@@ -20,6 +20,7 @@ transport setup commands. It is called on every frame before it is sent.
 """
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 SERVICE_UUID = "00000010-eaa2-11e9-81b4-2a2ae2dbcce4"
@@ -282,8 +283,99 @@ def remote_battery_level(body: bytes) -> int | None:
     return int(level) if isinstance(level, int) and 1 <= level <= 100 else None
 
 
-def check_outgoing(channel: int, payload: bytes) -> None:
-    """Raise UnsafeFrame unless the payload is read-only by construction."""
+# ── Sounds (off unless the user enables the `sounds` option) ─────────────────
+# The display/controller's buzzer: RemoteControl.playSound with a PlaySound
+# message {1: pattern, 2: Tones {repeated Tone {1: frequency Hz, 2: duration}}}.
+# Only Bosch's POSITIVE pattern or a CUSTOM tune within the bounds below.
+PLAY_SOUND = 0x2289                            # RemoteControl.playSound
+SOUND_POSITIVE, SOUND_CUSTOM = 6, 7            # SoundPatternEnum
+TUNE_MAX_NOTES = 32
+TUNE_FREQ = (0, 8000)                          # Hz; 0 = a rest
+TUNE_NOTE_MAX = 2000                           # per note, in the bike's duration unit
+TUNE_TOTAL_MAX = 8000
+
+_NOTE_INDEX = {"C": 0, "C#": 1, "DB": 1, "D": 2, "D#": 3, "EB": 3, "E": 4, "F": 5, "F#": 6,
+               "GB": 6, "G": 7, "G#": 8, "AB": 8, "A": 9, "A#": 10, "BB": 10, "B": 11}
+
+
+def note_frequency(name: str) -> int:
+    """'E6' -> 1319 Hz (A4 = 440 Hz, equal temperament); 'R' or 'REST' -> 0."""
+    name = name.strip().upper()
+    if name in ("R", "REST", "0"):
+        return 0
+    if name.isdigit():
+        return int(name)
+    m = re.fullmatch(r"([A-G][#B]?)(-?\d)", name)
+    if not m or m.group(1) not in _NOTE_INDEX:
+        raise ValueError(f"not a note: {name!r}")
+    semitones = _NOTE_INDEX[m.group(1)] + 12 * (int(m.group(2)) + 1) - 69
+    return round(440 * 2 ** (semitones / 12))
+
+
+def parse_tune(text: str) -> list[tuple[int, int]]:
+    """'E6:125 G6:125 2637:250 R:50' -> [(Hz, duration), ...]. Raises ValueError
+    for anything outside the bounds, so a bad option never reaches the bike."""
+    tones = []
+    for part in text.replace(",", " ").split():
+        note, _, length = part.partition(":")
+        if not length.isdigit():
+            raise ValueError(f"{part!r}: write it as NOTE:LENGTH, e.g. E6:125")
+        tones.append((note_frequency(note), int(length)))
+    check_tune(tones)
+    return tones
+
+
+def check_tune(tones: list[tuple[int, int]]) -> None:
+    if not 1 <= len(tones) <= TUNE_MAX_NOTES:
+        raise ValueError(f"a tune has 1 to {TUNE_MAX_NOTES} notes")
+    for freq, length in tones:
+        if not TUNE_FREQ[0] <= freq <= TUNE_FREQ[1] or not 1 <= length <= TUNE_NOTE_MAX:
+            raise ValueError(f"note {freq} Hz / {length} out of range")
+    if sum(length for _, length in tones) > TUNE_TOTAL_MAX:
+        raise ValueError("tune too long")
+
+
+def play_sound_body(pattern: int, tones: list[tuple[int, int]] | None = None) -> bytes:
+    """PlaySound {pattern, custom_pattern: Tones} (protobuf)."""
+    body = b"\x08" + _varint(pattern)
+    if tones:
+        inner = b""
+        for freq, length in tones:
+            tone = (b"\x08" + _varint(freq) if freq else b"") + b"\x10" + _varint(length)
+            inner += b"\x0a" + _varint(len(tone)) + tone
+        body += b"\x12" + _varint(len(inner)) + inner
+    return body
+
+
+def is_safe_play_sound(body: bytes) -> bool:
+    """Exactly POSITIVE (no tones) or CUSTOM with a tune within the bounds."""
+    try:
+        fields = _fields(body)
+        pattern = [v for n, w, v in fields if n == 1 and w == 0]
+        tunes = [v for n, w, v in fields if n == 2 and w == 2]
+        if len(pattern) != 1 or len(fields) != 1 + len(tunes) or len(tunes) > 1:
+            return False
+        if pattern[0] == SOUND_POSITIVE:
+            return not tunes
+        if pattern[0] != SOUND_CUSTOM or not tunes:
+            return False
+        tones = []
+        for n, w, tone in _fields(tunes[0]):
+            if n != 1 or w != 2:
+                return False
+            t = {k: v for k, kw, v in _fields(tone) if kw == 0 and k in (1, 2)}
+            if len(_fields(tone)) != len(t):
+                return False
+            tones.append((t.get(1, 0), t.get(2, 0)))
+        check_tune(tones)
+        return play_sound_body(SOUND_CUSTOM, tones) == body      # canonical form only
+    except ValueError:
+        return False
+
+
+def check_outgoing(channel: int, payload: bytes, sounds: bool = False) -> None:
+    """Raise UnsafeFrame unless the payload is read-only by construction (plus,
+    with `sounds`, one bounded play-sound call)."""
     if channel == COMMAND_CHANNEL:
         if not payload or payload[0] not in SAFE_COMMANDS:
             raise UnsafeFrame(f"transport command {payload[:1].hex()} not allowed")
@@ -295,6 +387,9 @@ def check_outgoing(channel: int, payload: bytes) -> None:
         return
     if msg.kind == "request" and msg.op == RPC and msg.dst in SAFE_CALLS \
             and is_remote_id_body(msg.body):
+        return
+    if sounds and msg.kind == "request" and msg.op == RPC and msg.dst == PLAY_SOUND \
+            and is_safe_play_sound(msg.body):
         return
     if msg.kind == "response" and msg.status == UNSUPPORTED and not msg.body:
         return
