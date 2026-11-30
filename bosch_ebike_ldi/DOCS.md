@@ -55,8 +55,14 @@ to it.
     computer), your energy per km and what a full battery is good for;
   - battery, charging, range per assist mode, motor and software (with
     *update available*);
-  - **live riding data**: how to set up Bosch's live feed (below);
-  - **bike settings**: name, battery size, remove.
+  - **live riding data**: how to set up Bosch's live feed (below), and to
+    add this app in the Flow app again if live data stops;
+  - **bike settings**: name, battery size, remove, and **Replace
+    controller**: after fitting a new display or controller (e.g. a Kiox
+    400C) the bike can start advertising from a new Bluetooth address. Pick
+    the new address there: the bike keeps its name, history and Home
+    Assistant entities, and the old address is unpaired. Remotes aren't
+    offered. Afterwards add this app in the Flow app again for live data.
 - **Several bikes:** an overview with one card each (click a card for its
   page); **Add another bike** under them.
 - **Debug captures:** at the bottom, collapsed: download a run to send along

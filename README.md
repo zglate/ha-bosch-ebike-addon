@@ -83,6 +83,9 @@ does, and bonds only while the adapter is pairable. The tests cover:
   sound, buzzer, remote connect/clear, button simulation ...) is refused, and
   the sweep covers exactly the readable table;
 - the wireless remote's battery: read like the Flow app, low alert once;
+- replace controller: the bike moves to its new address with its name and
+  Home Assistant ids, also after a restart; an already-added address merges;
+  a remote is never paired, even with the pairing window open;
 - NOT_READY and OVERLOADED handling, silent links, source-address fallback;
 - the page, its actions and downloads;
 - range, messages, ride computer, charging and riding stats;

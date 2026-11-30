@@ -28,7 +28,7 @@ PORT = int(os.environ.get("BOSCH_WEBUI_PORT", 8099))           # = ingress_port
 # The Supervisor's ingress proxy; tests connect from localhost.
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1"}
 RUN_NAME = re.compile(r"^run-\d{8}-\d{6}(-\d+)?$")
-ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings"}
+ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings", "replace"}
 _ZIP_LOCK = threading.Lock()     # one zip at a time: a run can be large
 
 
@@ -587,13 +587,19 @@ function bikePage(b) {
       updates.length ? $("div", {class: "hint", style: "margin-top:12px"},
         "Install updates with the Bosch Flow app.") : null]));
 
-  const live = b.live_setup ? null : $("details", {class: "card more"},
+  // Always offered: after a new display/controller, a Flow app reinstall or a
+  // removed accessory, the app has to be added in the Flow app again.
+  const live = $("details", {class: "card more"},
     $("summary", {}, icon("live"), "Live riding data", $("span", {class: "muted small", style: "font-weight:400"},
-      "· speed, cadence and your pedalling power"), $("span", {class: "chev"}, icon("chev"))),
+      b.live_setup ? "· set up · add again if it stopped working" : "· speed, cadence and your pedalling power"),
+      $("span", {class: "chev"}, icon("chev"))),
     $("div", {class: "body"},
-      $("p", {class: "small", style: "margin-top:0"},
-        "Charge and distance already update whenever the bike is connected. For live speed, cadence and " +
-        "your pedalling power while riding, add this app as an accessory in the Flow app:"),
+      $("p", {class: "small", style: "margin-top:0"}, b.live_setup
+        ? "If live data stopped, for example after fitting a new display or controller, add this app " +
+          "in the Flow app again. If it's still listed under Components but not working, remove that " +
+          "entry first:"
+        : "Charge and distance already update whenever the bike is connected. For live speed, cadence and " +
+          "your pedalling power while riding, add this app as an accessory in the Flow app:"),
       $("ol", {class: "small", style: "margin:0 0 14px;padding-left:20px"},
         $("li", {}, "Press Start pairing below (it stays open for 5 minutes)."),
         $("li", {}, "In the Flow app: your bike → Settings → Components → Add new device."),
@@ -621,11 +627,48 @@ function bikePage(b) {
         : $("button", {class: "danger", disabled: busy, onclick: () => {
             if (confirm("Remove " + b.name + "? You can add it again later.")) { act("remove", {address: b.address}); go(""); }
           }}, "Remove this bike"),
-      $("div", {class: "hint", style: "margin-top:10px"}, "Bluetooth address " + b.address)));
+      $("div", {class: "hint", style: "margin-top:10px"}, "Bluetooth address " + b.address),
+      $("div", {class: "sep"}),
+      replaceBox(b)));
 
   return [S.bikes.length > 1 ? $("button", {class: "ghost", style: "margin:-6px 0 10px -8px",
       onclick: () => go("")}, icon("back"), "All bikes") : null,
     hero, stats, messages, cols, live, settings, debugBox()];
+}
+
+// Replace controller: a new display or controller (e.g. Kiox 400C) can give
+// the bike a new Bluetooth address. Pick it here; the bike keeps its name,
+// history and Home Assistant entities. Remotes are never offered.
+function replaceBox(b) {
+  const title = $("div", {style: "font-weight:600;margin-bottom:4px"}, "Replace controller");
+  if (b.configured) return $("div", {}, title, $("div", {class: "hint"},
+    "This bike is listed in the app's configuration; change its address there."));
+  const pending = (S.replacing || {})[b.address];
+  if (pending) return $("div", {}, title, $("div", {class: "pill busy", style: "margin:4px 0"},
+    $("span", {class: "d"}), S.waiting_for === pending ? "Waiting for " + pending + "…"
+      : "Pairing " + pending + "…"));
+  // New devices heard nearby, plus another bike already added by mistake
+  // (e.g. the new display paired through Start pairing): that one merges.
+  const options = (S.nearby || []).filter(n => !/remote/i.test(n.name || ""))
+    .concat(S.bikes.filter(o => o.address !== b.address).map(o => ({address: o.address,
+      rssi: null, name: "Added as “" + o.name + "”: merge into this bike"})));
+  const list = options.length ? options.map(n => $("div", {class: "found"},
+    $("div", {}, $("div", {}, bars(n.rssi), $("span", {class: "mono"}, n.address)),
+      $("div", {class: "small muted", style: "margin-top:2px"}, n.name || "Bosch eBike")),
+    $("button", {disabled: busy, onclick: () => {
+      if (confirm("Move " + b.name + " to " + n.address + "? Its history and Home Assistant " +
+                  "entities move with it, and " + b.address + " is unpaired."))
+        act("replace", {address: b.address, new_address: n.address});
+    }}, "Use this one")))
+    : [$("div", {class: "empty", style: "padding:6px 0"},
+        "No new Bosch device heard. Switch the bike on next to Home Assistant.")];
+  return $("div", {}, title,
+    $("div", {class: "hint", style: "margin-bottom:6px"},
+      "Fitted a new display or controller and the bike now shows up as a new device? " +
+      "Pick it here to keep this bike's name, history and Home Assistant entities. " +
+      "Do this before Start pairing. If live riding data stops afterwards, add this app in the " +
+      "Flow app again (Live riding data, above)."),
+    list);
 }
 
 function overview() {
@@ -649,7 +692,8 @@ function bars(rssi) {
 }
 function addPage() {
   const has = S.bikes.length > 0;
-  const list = S.nearby.length ? S.nearby.map(n => {
+  const bikesNearby = S.nearby.filter(n => !/remote/i.test(n.name || ""));   // remotes pair with the bike
+  const list = bikesNearby.length ? bikesNearby.map(n => {
     const state = S.waiting_for === n.address ? "Waiting for the bike…" :
       S.adding.includes(n.address) ? "Adding…" : null;
     return $("div", {class: "found"},

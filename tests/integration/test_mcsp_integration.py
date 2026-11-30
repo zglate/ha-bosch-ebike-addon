@@ -965,3 +965,89 @@ def test_a_real_ride_on_the_ride_computer_is_kept_for_the_page(harness):
     harness.control.Advertise(BIKE, ADVERT, True)
     bike = wait_for(lambda: (b := page_bike()) and b.get("ride") and b, "ride kept", timeout=60)
     assert bike["ride"]["moving_seconds"] == 5520 and bike["ride"]["start_odometer_m"] == 64362
+
+
+def page_action(body):
+    req = urllib.request.Request("http://127.0.0.1:8099/api/action", method="POST",
+                                 data=json.dumps(body).encode())
+    urllib.request.urlopen(req, timeout=2)
+
+
+def page_state_now():
+    try:
+        return json.loads(urllib.request.urlopen("http://127.0.0.1:8099/api/state",
+                                                 timeout=2).read())
+    except OSError:
+        return {}
+
+
+def test_replace_controller_moves_the_bike_to_its_new_address(harness):
+    """A new display (Kiox 400C) made the bike advertise from a new address.
+    'Replace controller' pairs it and the bike keeps its name, its history and
+    its Home Assistant ids; the old address is unpaired."""
+    harness.control.AddBondedBike(BIKE)
+    harness.control.EnableMcsp(NEW_BIKE, json.dumps({"values": VALUES}))
+    harness.start_bridge(open_pairing_on_start=False, env={"BOSCH_SCAN_FOR_SEC": "3"})
+    wait_for(lambda: any(b["address"] == BIKE for b in page_state_now().get("bikes", [])),
+             "old bike on the page")
+    page_action({"action": "settings", "address": BIKE, "name": "Range CX", "battery_wh": 800})
+    wait_for(lambda: any(b["name"] == "Range CX" for b in page_state_now()["bikes"]), "named")
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))      # old link live
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online",
+             "old bike online")
+    harness.control.Advertise(NEW_BIKE, NOT_READY, False)
+    wait_for(lambda: any(n["address"] == NEW_BIKE for n in page_state_now().get("nearby", [])),
+             "new controller heard")
+
+    page_action({"action": "replace", "address": BIKE, "new_address": NEW_BIKE})
+    bikes = wait_for(lambda: (b := page_state_now().get("bikes", []))
+                     and [x["address"] for x in b] == [NEW_BIKE] and b, "moved", timeout=30)
+    assert bikes[0]["name"] == "Range CX" and bikes[0]["battery_wh"] == 800
+    assert any(p.endswith(BIKE.replace(":", "_")) for p in harness.state()["removed_devices"])
+    # Home Assistant: the new address publishes under the bike's original ids.
+    wait_for(lambda: (harness.mqtt.json(f"bosch_ebike/{SLUG}/status") or {})
+             .get("state", "").startswith(("Exploring", "Connected")), "status under old id")
+    assert harness.mqtt.get(f"bosch_ebike/{NEW_SLUG}/status") is None
+    # ... and still after a restart.
+    harness.stop_bridge()
+    harness.start_bridge(open_pairing_on_start=False, wait=False)
+    after = wait_for(lambda: (b := page_state_now().get("bikes")) and b, "page after restart")
+    assert [(b["address"], b["name"]) for b in after] == [(NEW_BIKE, "Range CX")]
+
+
+def test_replace_controller_refuses_a_remote(harness):
+    harness.control.AddBondedBike(BIKE)
+    harness.start_bridge(open_pairing_on_start=False, env={"BOSCH_SCAN_FOR_SEC": "3"})
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    harness.control.AdvertiseNamed(NEW_BIKE, NOT_READY, "Mini Remote")
+    wait_for(lambda: any(n["address"] == NEW_BIKE and n["name"] == "Mini Remote"
+                         for n in page_state_now().get("nearby", [])), "remote heard")
+    page_action({"action": "replace", "address": BIKE, "new_address": NEW_BIKE})
+    time.sleep(2)
+    assert harness.state()["pair_calls"] == []
+    assert [b["address"] for b in page_state_now()["bikes"]] == [BIKE]
+
+
+def test_a_remote_is_never_paired_even_in_the_pairing_window(harness):
+    """The Mini Remote advertises 'ready to pair' while it pairs with a new
+    display. With the window open the add-on must still leave it alone."""
+    harness.start_bridge(pairing_window=60, env={"BOSCH_SCAN_FOR_SEC": "3"})
+    harness.control.AdvertiseNamed(NEW_BIKE, READY, "Mini Remote")
+    harness.control.Advertise(NEW_BIKE, READY, False)            # and again (RSSI only)
+    wait_for(lambda: any(e["kind"] == "advert" for e in harness.capture_events()), "heard")
+    time.sleep(2)
+    assert harness.state()["pair_calls"] == []
+
+
+def test_replace_merges_a_controller_already_added_as_a_second_bike(harness):
+    harness.control.AddBondedBike(BIKE)
+    harness.control.AddBondedBike(NEW_BIKE)
+    harness.start_bridge(open_pairing_on_start=False, env={"BOSCH_SCAN_FOR_SEC": "3"})
+    wait_for(lambda: len(page_state_now().get("bikes", [])) == 2, "two bikes")
+    page_action({"action": "settings", "address": BIKE, "name": "Range CX", "battery_wh": 800})
+    wait_for(lambda: any(b["name"] == "Range CX" for b in page_state_now()["bikes"]), "named")
+    page_action({"action": "replace", "address": BIKE, "new_address": NEW_BIKE})
+    bikes = wait_for(lambda: (b := page_state_now().get("bikes", []))
+                     and [x["address"] for x in b] == [NEW_BIKE] and b, "merged")
+    assert bikes[0]["name"] == "Range CX"
+    assert harness.state()["pair_calls"] == []                   # already paired

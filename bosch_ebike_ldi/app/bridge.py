@@ -415,6 +415,11 @@ class EbikeBridge:
             base_topic=mqtt_cfg.get("base_topic", "bosch_ebike"),
             version=config.get("version"),
         )
+        # Bikes whose controller was replaced keep their Home Assistant ids.
+        self._mqtt.aliases = {a: s["ha_id"] for a, s in self._explorer_state.items()
+                              if isinstance(s, dict) and s.get("ha_id")}
+        self._replacing: dict[str, str] = {}         # new address -> bike it replaces
+        self._advert_names: dict[str, str] = {}      # address -> advertised name
 
     # ── BlueZ helpers ─────────────────────────────────────────────────────────
 
@@ -767,6 +772,14 @@ class EbikeBridge:
           bike (works whatever the bike advertises).
         After this the bike is known and reconnects by itself.
         """
+        if self._is_remote(addr, device_path, refresh=True):
+            # A wireless remote (Mini Remote) pairs with the bike's display or
+            # controller. Pairing it here could take it away from the bike.
+            log.warning("Not pairing with %s: it's a remote (%s), not a bike", addr,
+                        self._advert_names.get(addr))
+            self._consented.discard(addr)
+            self._cancel_replace(addr, "it's a remote")
+            return
         if device_path in self._adopting:
             log.info("Pairing with %s already in progress", addr)
             return
@@ -800,6 +813,8 @@ class EbikeBridge:
             self._save_state()
             self._capture.event("paired", address=addr)
             log.info("Paired with %s", addr)
+            if addr in self._replacing:
+                self._finish_replace(self._replacing.pop(addr), addr)
             supervisor.dismiss(f"pair_{addr.replace(':', '').lower()}")
             if self._selected == addr:
                 self._selected = None
@@ -828,6 +843,7 @@ class EbikeBridge:
                 error_handler=lambda e: log.debug("Disconnect %s: %s", addr, e))
             log.warning("Pairing with %s failed: %s", addr, exc.get_dbus_name())
             self._capture.event("pair_failed", address=addr, error=str(exc))
+            self._cancel_replace(addr, "pairing failed")
             supervisor.notify(f"pair_{addr.replace(':', '').lower()}",
                               "Bosch eBike: pairing failed",
                               supervisor.PAIRING_FAILED.format(
@@ -1417,6 +1433,10 @@ class EbikeBridge:
             log.info("Bosch advertisement from %s: %s", addr, info)
             self._capture.advert(addr, info)
             self._capture.event("advert", address=addr, live=live, **info)
+        if info.get("name"):
+            self._advert_names[addr] = info["name"]    # "smart system eBike", "Mini Remote" ...
+        elif addr not in self._advert_names:
+            self._is_remote(addr, device_path)         # fills the name from BlueZ once
         if not live:
             return
         if addr in self._known_bikes:
@@ -1497,6 +1517,7 @@ class EbikeBridge:
             self._consented.discard(addr)
             log.warning("Pair selected bike: %s wasn't heard within %d s; nothing paired",
                         addr, PAIR_WAIT_SEC)
+            self._cancel_replace(addr, "not heard")
             self._capture.event("pair_wait_expired", address=addr)
             supervisor.notify(f"pair_{addr.replace(':', '').lower()}",
                               "Bosch eBike: pairing didn't start",
@@ -1655,7 +1676,9 @@ class EbikeBridge:
     # ── Bike settings (names, battery) and the add-on's page ─────────────────
 
     def _bike_name(self, addr: str) -> str:
-        saved = self._explorer_state.get(addr, {}).get("name")
+        saved = self._explorer_state.get(addr, {}).get("name") or (
+            self._explorer_state.get(self._replacing[addr], {}).get("name")
+            if addr in getattr(self, "_replacing", {}) else None)
         listed = next((b.get("name") for b in self._cfg.get("bikes", [])
                        if b["address"] == addr and b.get("name")), None)
         return saved or listed or f"eBike {addr[-5:].replace(':', '')}"
@@ -1779,8 +1802,10 @@ class EbikeBridge:
                 "version": self._cfg.get("version"),
                 "bikes": bikes,
                 "nearby": [{"address": a, "rssi": b["rssi"],
-                            "pairing": ble_policy.pairing_text(b["pairable"])}
+                            "pairing": ble_policy.pairing_text(b["pairable"]),
+                            "name": self._advert_names.get(a)}
                            for a, b in self._nearby.strangers()],
+                "replacing": {old: new for new, old in self._replacing.items()},
                 "pairing_open": self._window_open(),
                 "waiting_for": next(iter(self._armed), None),
                 "adding": sorted(self._consented - self._known_bikes),
@@ -1810,6 +1835,8 @@ class EbikeBridge:
                 self.start_pairing()
             elif action == "remove" and addr in self._known_bikes:
                 self.forget_bike(addr)
+            elif action == "replace" and addr in self._known_bikes:
+                self._start_replace(addr, str(params.get("new_address", "")).upper())
             elif action == "settings" and addr in self._known_bikes:
                 memory = self._explorer_state.setdefault(addr, {})
                 wh = params.get("battery_wh")
@@ -1871,6 +1898,117 @@ class EbikeBridge:
         entry = self._nearby.get(addr)
         if entry:
             self._nearby.heard(addr, entry["path"], entry["rssi"], entry["pairable"], False)
+        self._publish_nearby()
+        self._refresh_setup()
+
+    # ── Replace controller: same bike, new Bluetooth address ────────────────
+    # Fitting a new display or System Controller (e.g. a Kiox 400C) can move
+    # the bike's Bluetooth to another component, so it advertises from a new
+    # address. "Replace controller" pairs the new address and carries the
+    # bike over: name, battery size, history, last values and its Home
+    # Assistant entities (which keep the ids of the bike's first address).
+
+    # Facts about the old link, not the bike: dropped when moving over.
+    PER_LINK_KEYS = ("adopted", "ldi_accessory", "ldi_link_silent", "mcsp_central_ok",
+                     "last_seen_saved")
+
+    def _start_replace(self, old: str, new: str) -> None:
+        if any(b["address"] == old for b in self._cfg.get("bikes", [])):
+            log.warning("Replace controller: %s is listed under 'bikes' in the configuration; "
+                        "change it there", old)
+            return
+        if new == old or (new not in self._known_bikes and not self._nearby.get(new)):
+            log.warning("Replace controller: %s isn't a Bosch device heard nearby", new)
+            return
+        if self._is_remote(new, refresh=True):
+            # A wireless remote pairs with the bike, never with this add-on.
+            log.warning("Replace controller: %s is a remote (%s), not the bike", new,
+                        self._advert_names.get(new))
+            return
+        memory = self._explorer_state.get(old, {})
+        if new in self._known_bikes:
+            # Already added as a separate bike (e.g. via Start pairing): it is
+            # paired, so merge now. Its own HA entities go; the bike's stay.
+            log.info("Replace controller: %s -> %s (already paired, merging)", old, new)
+            self._capture.event("replace_start", old=old, new=new, merge=True)
+            if self._window is not None and self._window["addr"] == new:
+                self._end_window("controller replaced")
+            self._mqtt.remove_bike(new, self._table)
+            self._mqtt.aliases[new] = memory.get("ha_id") or old
+            self._finish_replace(old, new)
+            return
+        self._replacing[new] = old
+        # Set now: anything published while pairing already lands on the bike.
+        self._mqtt.aliases[new] = memory.get("ha_id") or old
+        log.info("Replace controller: %s -> %s (pairing the new one)", old, new)
+        self._capture.event("replace_start", old=old, new=new)
+        self._selected = new
+        self._pair_selected()
+
+    def _is_remote(self, addr: str, device_path: str | None = None,
+                   refresh: bool = False) -> bool:
+        """True for a device advertising as a remote ("Mini Remote"). Most
+        adverts carry no name, so fall back to the name BlueZ has stored
+        (looked up once, or again with refresh before pairing)."""
+        name = self._advert_names.get(addr)
+        if not name and (refresh or addr not in self._advert_names):
+            path = device_path or self._find_device(addr)
+            looked_up = ""
+            if path:
+                try:
+                    looked_up = str(dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, path),
+                                                   PROPS_IFACE).Get(DEVICE_IFACE, "Name"))
+                except dbus.DBusException:
+                    pass
+            self._advert_names[addr] = name = looked_up
+        return "remote" in (name or "").lower()
+
+    def _cancel_replace(self, new: str, why: str) -> None:
+        old = self._replacing.pop(new, None)
+        if old is None:
+            return
+        self._mqtt.aliases.pop(new, None)
+        log.warning("Replace controller %s -> %s didn't happen: %s; nothing changed", old, new, why)
+        self._capture.event("replace_cancelled", old=old, new=new, reason=why)
+
+    def _finish_replace(self, old: str, new: str) -> None:
+        """The new address is paired: move the bike over, then drop the old one."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        memory = dict(self._explorer_state.get(old) or {})
+        adopted = (self._explorer_state.get(new) or {}).get("adopted") or now
+        for key in self.PER_LINK_KEYS:
+            memory.pop(key, None)
+        memory["adopted"] = adopted
+        memory["ha_id"] = memory.get("ha_id") or old
+        memory["replaced"] = list(memory.get("replaced") or []) + [{"from": old, "at": now}]
+        self._explorer_state[new] = memory
+        self._mqtt.aliases[new] = memory["ha_id"]
+        # Let go of the old address completely (as Remove does, minus HA).
+        if self._window is not None and self._window["addr"] == old:
+            self._end_window("controller replaced")
+        path = (self._bikes.get(old) or {}).get("device_path") or self._find_device(old)
+        if old in self._bikes:
+            self._mark_offline(old)
+        if path:
+            try:
+                dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, self._adapter_path),
+                               ADAPTER_IFACE).RemoveDevice(path)
+            except dbus.DBusException as exc:
+                log.info("No bond to remove for %s: %s", old, exc.get_dbus_name())
+        self._explorer_state.pop(old, None)
+        self._known_bikes.discard(old)
+        self._consented.discard(old)
+        self._bikes.pop(old, None)
+        self._last_peek.pop(old, None)
+        self._mqtt.forget_discovery(old)
+        self._mqtt.forget_discovery(new)
+        if new in self._bikes:
+            self._bikes[new]["name"] = self._bike_name(new)
+            self._refresh_bike(new)
+        self._save_state()
+        self._capture.event("replaced", old=old, new=new, ha_id=memory["ha_id"])
+        log.warning("Controller replaced: %s now uses %s (history and Home Assistant "
+                    "entities kept)", self._bike_name(new), new)
         self._publish_nearby()
         self._refresh_setup()
 

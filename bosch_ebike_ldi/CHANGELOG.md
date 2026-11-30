@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.2 – replace controller
+
+- **Replace controller** (Bike settings): when a new display or controller
+  (e.g. Kiox 400C) moves the bike's Bluetooth to a new address, pick the new
+  address and the bike keeps its name, battery size, history, last values and
+  Home Assistant entities (they keep the ids of the bike's first address).
+  The old address is unpaired. If the new address was already added as a
+  second bike, it is merged instead.
+- **Remotes are never paired.** A Mini Remote advertises "ready to pair"
+  while it pairs with a new display; with the pairing window open, 0.9.1 and
+  earlier would have tried to pair it. Every pairing path now refuses a
+  device whose name says it's a remote, and the page doesn't offer it.
+- **Live riding data** stays on the page after setup, so the app can be added
+  in the Flow app again when live data stops.
+- Nearby devices show their advertised name on the page.
+
 ## 0.9.1 – no empty "last ride"
 
 - **"Last ride, from the bike" no longer shows an empty activity.** The bike

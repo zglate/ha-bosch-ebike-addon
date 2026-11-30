@@ -70,6 +70,18 @@ battery health (for the trend), and a charging and riding history
 charge difference between unplugging and the next plug-in. On first start
 the history is rebuilt once from the debug captures already on disk.
 
+**Replace controller.** State is keyed by the bike's Bluetooth address, and
+fitting a new display or controller (seen with a Kiox 400C) can move the
+bike's Bluetooth to a new address. "Replace controller" pairs the new
+address, moves the state over (dropping facts about the old link: accessory
+set up, silent live-data link, central connect worked), records
+`replaced: [{from, at}]`, and unpairs the old address. Home Assistant topics
+and unique ids keep the bike's first address through `ha_id`
+(`HaMqttPublisher.aliases`), so entities and their history carry on. An
+address already added as a second bike is merged: its own entities are
+removed, then the same move. Devices whose name says "remote" are never
+paired (they pair with the bike's display or controller).
+
 ## 5. The page
 
 `webui.py` serves one page through Home Assistant ingress (only the

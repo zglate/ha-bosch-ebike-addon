@@ -473,6 +473,16 @@ class Control(dbus.service.Object):
     def EnableMcsp(self, address, config_json):
         self.mcsp_config[address.upper()] = json.loads(config_json)
 
+    @dbus.service.method("test.FakeBluez", in_signature="says")
+    def AdvertiseNamed(self, address, payload, name):
+        """A new Bosch device advertising with a name (e.g. "Mini Remote")."""
+        data = dbus.Dictionary(
+            {dbus.UInt16(0x02A6): dbus.Array(bytes(payload), signature="y")}, signature="qv")
+        device = Device(BUS, address, is_bike=True, paired=False)
+        device.interfaces["org.bluez.Device1"].update(
+            RSSI=dbus.Int16(-60), ManufacturerData=data, Name=dbus.String(name))
+        ROOT.add(device)
+
     @dbus.service.method("test.FakeBluez", in_signature="sayb")
     def Advertise(self, address, payload, paired):
         """A bike that is on and advertising, not yet connected.

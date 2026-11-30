@@ -135,6 +135,9 @@ class HaMqttPublisher:
         version: str | None = None,
     ) -> None:
         self._base = base_topic.rstrip("/")
+        # A bike whose Bluetooth address changed (controller replaced) keeps
+        # the Home Assistant ids of its first address: new address -> old.
+        self.aliases: dict[str, str] = {}
         # Add-on version shown on the bridge device in HA.
         self._bridge_device = dict(BRIDGE_DEVICE)
         if version:
@@ -298,7 +301,7 @@ class HaMqttPublisher:
         if key in self._discovered:
             return
         self._discovered.add(key)
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         for mode in modes:
             # Topic-safe ID: "TOUR+" would put an MQTT wildcard into the topic.
             mode_id = re.sub(r"[^a-z0-9]+", "_", mode.lower()).strip("_") or "mode"
@@ -313,9 +316,13 @@ class HaMqttPublisher:
                 "state_class": "measurement", "icon": "mdi:map-marker-distance",
                 "device": self._bike_device(slug, bike_name, bike_id)}), retain=True)
 
+    def _slug(self, bike_id: str) -> str:
+        """The bike's id in Home Assistant topics and unique ids (aliased)."""
+        return _slug(self.aliases.get(str(bike_id).upper(), bike_id))
+
     def remove_bike(self, bike_id: str, table: dict) -> None:
         """Remove a bike's entities (and device) from Home Assistant."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         topics = [f"homeassistant/sensor/bosch_ebike_{slug}_{s.key}/config" for s in SENSOR_DEFS]
         topics += [f"homeassistant/binary_sensor/bosch_ebike_{slug}_{b.key}/config"
                    for b in BINARY_SENSOR_DEFS]
@@ -347,7 +354,7 @@ class HaMqttPublisher:
     def publish_bike_status(self, bike_id: str, bike_name: str, state: str,
                             attributes: dict) -> None:
         """A bike's "Status": connected how, exploring, released until when."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         topic = f"{self._base}/{slug}/status"
         key = f"status:{bike_id}"
         if key not in self._discovered:
@@ -369,7 +376,7 @@ class HaMqttPublisher:
         Unavailable while no published version matches: Home Assistant keeps
         the last latest_version otherwise, which could claim "up to date".
         """
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         topic = f"{self._base}/{slug}/firmware/{key}"
         if f"fw:{bike_id}:{key}" not in self._discovered:
             self._discovered.add(f"fw:{bike_id}:{key}")
@@ -385,7 +392,7 @@ class HaMqttPublisher:
 
     def remove_firmware(self, bike_id: str, key: str) -> None:
         """Remove a component's update entity (firmware check switched off)."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         self._discovered.discard(f"fw:{bike_id}:{key}")
         self._client.publish(
             f"homeassistant/update/bosch_ebike_{slug}_firmware_{key}/config", "", retain=True)
@@ -482,7 +489,7 @@ class HaMqttPublisher:
             return
         self._discovered.add(bike_id)
 
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         state_topic = f"{self._base}/{slug}/state"
         avail_topic = f"{self._base}/{slug}/availability"
         device = self._bike_device(slug, bike_name, bike_id)
@@ -560,7 +567,7 @@ class HaMqttPublisher:
     def publish_state(self, bike_id: str, state: dict) -> None:
         """Publish current sensor state for one bike (retained so HA keeps
         last known values across restarts and when the bike is offline)."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         self._client.publish(
             f"{self._base}/{slug}/state",
             json.dumps(state),
@@ -588,7 +595,7 @@ class HaMqttPublisher:
         if key in self._discovered:
             return
         self._discovered.add(key)
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         state_topic = f"{self._base}/{slug}/mcsp"
         for old in ("remaining_energy_raw", "lifetime_delivered_wh_raw"):    # renamed in 0.6
             self._client.publish(f"homeassistant/sensor/bosch_ebike_{slug}_mcsp_{old}/config",
@@ -612,12 +619,12 @@ class HaMqttPublisher:
                                  json.dumps(payload), retain=True)
 
     def publish_mcsp_state(self, bike_id: str, state: dict) -> None:
-        self._client.publish(f"{self._base}/{_slug(bike_id)}/mcsp", to_json(state),
+        self._client.publish(f"{self._base}/{self._slug(bike_id)}/mcsp", to_json(state),
                              retain=True)
 
     def publish_mcsp_status(self, bike_id: str, bike_name: str, status: dict) -> None:
         """Diagnostic sensor: MCSP session state, with all counters as attributes."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         topic = f"{self._base}/{slug}/mcsp_status"
         key = f"mcsp_status:{bike_id}"
         if key not in self._discovered:
@@ -643,7 +650,7 @@ class HaMqttPublisher:
                           unit: str | None, value) -> None:
         """Every decoded datapoint as its own diagnostic entity, disabled by
         default (enable any of them in HA to chart it)."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         hex_id = f"{dp_id:04x}"
         topic = f"{self._base}/{slug}/dp/{hex_id}"
         key = f"dp:{bike_id}:{hex_id}"
@@ -676,7 +683,7 @@ class HaMqttPublisher:
 
     def publish_availability(self, bike_id: str, online: bool) -> None:
         """Publish online/offline availability for one bike (retained)."""
-        slug = _slug(bike_id)
+        slug = self._slug(bike_id)
         self._client.publish(
             f"{self._base}/{slug}/availability",
             "online" if online else "offline",
