@@ -131,6 +131,7 @@ WINDOW_SEC = int(os.environ.get("BOSCH_WINDOW_SEC", 300))                # env: 
 PEEK_GAP_SEC = int(os.environ.get("BOSCH_PEEK_GAP_SEC", 600))            # env: tests
 PEEK_DECIDE_SEC = int(os.environ.get("BOSCH_PEEK_DECIDE_SEC", 30))       # env: tests
 CHARGER_CONNECTED = 0x0089
+CHARGE_FOR_RIDER = 0x00BC     # systemStateOfChargeForRider: the % the display and LDI show
 WAITING = "waiting for the bike to advertise"
 _UNSET = object()                    # "nothing shown yet" for the setup notice
 
@@ -1254,15 +1255,26 @@ class EbikeBridge:
         self._refresh_bike(addr)
 
     def _should_sweep(self, addr: str, firmware: str | None) -> bool:
-        """Sweep once per bike per drive-unit firmware version."""
+        """Sweep once per bike per drive-unit firmware version, and again when
+        the controller changes (a new display such as a Kiox 400C answers
+        datapoints the System Controller didn't)."""
         if not self._auto_sweep:
             return False
-        done = self._explorer_state.get(addr, {}).get("swept_firmware")
-        return done != (firmware or "unknown")
+        memory = self._explorer_state.get(addr, {})
+        if memory.get("swept_firmware") != (firmware or "unknown"):
+            return True
+        controller = self._controller_id(addr)
+        return controller is not None and memory.get("swept_controller") != controller
+
+    def _controller_id(self, addr: str) -> str | None:
+        """The controller/display the bike reported, e.g. "Kiox 400C 15.12.3"."""
+        ident = ((self._bikes.get(addr) or {}).get("identity") or {}).get("RemoteControl") or {}
+        name, version = ident.get("productName"), ident.get("softwareVersion")
+        return f"{name} {version}".strip() if name else None
 
     def _sweep_done(self, addr: str, firmware: str | None) -> None:
         self._explorer_state.setdefault(addr, {}).update(
-            swept_firmware=firmware or "unknown",
+            swept_firmware=firmware or "unknown", swept_controller=self._controller_id(addr),
             swept_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         self._save_state()
 
@@ -1349,7 +1361,7 @@ class EbikeBridge:
                 state["range_by_mode"] = ranges
                 self._mqtt.publish_range_discovery(addr, bike["name"], list(ranges))
                 self._mqtt.publish_mcsp_state(addr, state)
-        if dp_id == 0x0088:
+        if dp_id == CHARGE_FOR_RIDER:            # same scale as LDI and the display
             self._history_sample(addr, value, None, None)
         elif dp_id == CHARGER_CONNECTED:
             self._history_sample(addr, None, bool(value), None)
@@ -1361,9 +1373,9 @@ class EbikeBridge:
                 memory["health_first"] = {"at": datetime.now(timezone.utc).isoformat(
                     timespec="seconds"), "value": value}
                 self._save_state()
-        if dp_id in (0x0088, CHARGER_CONNECTED):   # charge / charger in a full reading
+        if dp_id in (CHARGE_FOR_RIDER, CHARGER_CONNECTED):   # charge / charger, full reading
             st = bike.get("mcsp_state", {})
-            soc_now = value if dp_id == 0x0088 else st.get("state_of_charge")
+            soc_now = value if dp_id == CHARGE_FOR_RIDER else st.get("charge_for_rider")
             plugged = value if dp_id == CHARGER_CONNECTED else bike.get("_mcsp_charger")
             if dp_id == CHARGER_CONNECTED:
                 bike["_mcsp_charger"] = bool(value)

@@ -37,8 +37,9 @@ to it.
 - **No bike yet:** the page walks you through adding one. Plug the bike into
   its charger (or switch it on) next to Home Assistant; it appears in the list
   within a minute; press **This is my bike**. If that fails, put it in pairing
-  mode: switch it on, hold the System Controller's on/off button for more than
-  3 seconds until the top bar flashes blue, and press it again.
+  mode and press it again: with a display (Kiox, Purion), open its Bluetooth /
+  pairing screen; with the System Controller only, hold its on/off button for
+  more than 3 seconds until the top bar flashes blue.
 - **Your bike:** charge, status and when it was last read at the top, with
   **Read full details**. Below:
   - battery health, charge cycles, distance and motor hours;
@@ -55,11 +56,13 @@ to it.
     computer), your energy per km and what a full battery is good for;
   - battery, charging, range per assist mode, motor and software (with
     *update available*);
-  - **live riding data**: how to set up Bosch's live feed (below), and to
+  - **live bike data**: how to set up Bosch's live feed (below), and to
     add this app in the Flow app again if live data stops;
   - **bike settings**: name, battery size, remove, and **Replace
-    controller**: after fitting a new display or controller (e.g. a Kiox
-    400C) the bike can start advertising from a new Bluetooth address. Pick
+    controller**, **only for the same bike** after fitting a new display or
+    controller (e.g. a Kiox 400C), when it starts advertising from a new
+    Bluetooth address. To add a second eBike, use **Add another bike**
+    instead; Replace controller would merge it into this bike. Pick
     the new address there: the bike keeps its name, history and Home
     Assistant entities, and the old address is unpaired. Remotes aren't
     offered. Afterwards add this app in the Flow app again for live data.
@@ -75,7 +78,7 @@ Two ways, both read-only:
 - **Live data (LDI):** Bosch's official feed (charge, distance, speed,
   cadence, your pedalling power, charger, lights), sent by the bike while it's
   on, and for the whole charge when it's charging. For it, add this app as an
-  accessory in the Flow app: the page's *Live riding data* box has the steps
+  accessory in the Flow app: the page's *Live bike data* box has the steps
   and a **Start pairing** button. In the Flow app it shows as an accessory
   with the part number, serial number and software version from the options
   below.

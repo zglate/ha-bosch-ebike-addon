@@ -344,7 +344,9 @@ function ago(iso) {
   if (s < 129600) return Math.round(s / 3600) + " h ago";
   return Math.round(s / 86400) + " days ago";
 }
-const charge = b => b.ldi.battery_soc ?? b.mcsp.state_of_charge ?? null;
+// The % the bike's display shows (no reserve); the battery's own figure only
+// if the bike hasn't sent that one yet.
+const charge = b => b.ldi.battery_soc ?? b.mcsp.charge_for_rider ?? b.mcsp.state_of_charge ?? null;
 function dur(min) {
   if (min == null) return null;
   const h = Math.floor(min / 60), m = Math.round(min % 60);
@@ -590,16 +592,21 @@ function bikePage(b) {
   // Always offered: after a new display/controller, a Flow app reinstall or a
   // removed accessory, the app has to be added in the Flow app again.
   const live = $("details", {class: "card more"},
-    $("summary", {}, icon("live"), "Live riding data", $("span", {class: "muted small", style: "font-weight:400"},
-      b.live_setup ? "· set up · add again if it stopped working" : "· speed, cadence and your pedalling power"),
+    $("summary", {}, icon("live"), "Live bike data", $("span", {class: "muted small", style: "font-weight:400"},
+      b.live_setup ? "· set up · add again if it stopped working"
+        : "· charge as it happens, and speed and power when riding"),
       $("span", {class: "chev"}, icon("chev"))),
     $("div", {class: "body"},
-      $("p", {class: "small", style: "margin-top:0"}, b.live_setup
-        ? "If live data stopped, for example after fitting a new display or controller, add this app " +
-          "in the Flow app again. If it's still listed under Components but not working, remove that " +
-          "entry first:"
-        : "Charge and distance already update whenever the bike is connected. For live speed, cadence and " +
-          "your pedalling power while riding, add this app as an accessory in the Flow app:"),
+      $("p", {class: "small", style: "margin-top:0"},
+        "Bosch's live feed. Without it, charge and health are read when the bike wakes (at plug-in, " +
+        "then about every 2 hours on the charger). With it, the bike streams to Home Assistant " +
+        "whenever it's on or charging: charge and charger in real time, so “full in about…”, the " +
+        "fully-charged notice and the charging history are accurate; and while riding, speed, cadence " +
+        "and your pedalling power."),
+      $("p", {class: "small"}, b.live_setup
+        ? "If it stopped, for example after fitting a new display or controller, add this app in the " +
+          "Flow app again. If it's still listed under Components but not working, remove that entry first:"
+        : "To set it up, add this app as an accessory in the Flow app:"),
       $("ol", {class: "small", style: "margin:0 0 14px;padding-left:20px"},
         $("li", {}, "Press Start pairing below (it stays open for 5 minutes)."),
         $("li", {}, "In the Flow app: your bike → Settings → Components → Add new device."),
@@ -651,23 +658,29 @@ function replaceBox(b) {
   // (e.g. the new display paired through Start pairing): that one merges.
   const options = (S.nearby || []).filter(n => !/remote/i.test(n.name || ""))
     .concat(S.bikes.filter(o => o.address !== b.address).map(o => ({address: o.address,
-      rssi: null, name: "Added as “" + o.name + "”: merge into this bike"})));
+      rssi: null, other: o.name,
+      name: "Already added as “" + o.name + "”. Only if that is this same bike's new display or controller"})));
   const list = options.length ? options.map(n => $("div", {class: "found"},
     $("div", {}, $("div", {}, bars(n.rssi), $("span", {class: "mono"}, n.address)),
       $("div", {class: "small muted", style: "margin-top:2px"}, n.name || "Bosch eBike")),
     $("button", {disabled: busy, onclick: () => {
-      if (confirm("Move " + b.name + " to " + n.address + "? Its history and Home Assistant " +
-                  "entities move with it, and " + b.address + " is unpaired."))
+      if (confirm("Only continue if you fitted a new display or controller to " + b.name +
+                  " and " + n.address + " is that same bike.\n\nTo add a different eBike, cancel and " +
+                  "use Add another bike instead.\n\n" + b.name + " will move to " + n.address +
+                  (n.other ? " (merging “" + n.other + "” into it)" : "") + ", keeping its history " +
+                  "and Home Assistant entities, and " + b.address + " is unpaired."))
         act("replace", {address: b.address, new_address: n.address});
     }}, "Use this one")))
     : [$("div", {class: "empty", style: "padding:6px 0"},
         "No new Bosch device heard. Switch the bike on next to Home Assistant.")];
   return $("div", {}, title,
     $("div", {class: "hint", style: "margin-bottom:6px"},
-      "Fitted a new display or controller and the bike now shows up as a new device? " +
-      "Pick it here to keep this bike's name, history and Home Assistant entities. " +
-      "Do this before Start pairing. If live riding data stops afterwards, add this app in the " +
-      "Flow app again (Live riding data, above)."),
+      $("b", {}, "Only for this same bike after fitting a new display or controller"),
+      " (e.g. a Kiox 400C), when the bike starts showing up as a new device. ",
+      $("b", {}, "Adding a second eBike? Don't use this"), ": use Add another bike instead. " +
+      "Replacing keeps this bike's name, history and Home Assistant entities and unpairs " +
+      b.address + ". Do it before Start pairing; if live data stops afterwards, add this " +
+      "app in the Flow app again (Live bike data, above)."),
     list);
 }
 
@@ -713,8 +726,9 @@ function addPage() {
         $("li", {}, $("span", {class: "n"}, "1"), $("div", {}, "Plug the bike into its charger next to Home Assistant, or switch it on.")),
         $("li", {}, $("span", {class: "n"}, "2"), $("div", {}, "When it appears below, press ", $("b", {}, "This is my bike"),
           ". The one with the strongest signal is usually yours.")),
-        $("li", {}, $("span", {class: "n"}, "3"), $("div", {}, "If that doesn't work, switch the bike on and hold the " +
-          "System Controller's on/off button for 3 seconds until the top bar flashes blue, then try again.")))),
+        $("li", {}, $("span", {class: "n"}, "3"), $("div", {}, "If that doesn't work, put the bike in pairing mode and try again: " +
+          "with a display (Kiox, Purion), open its Bluetooth / pairing screen; with the System Controller " +
+          "only, hold its on/off button for 3 seconds until the top bar flashes blue.")))),
     $("div", {class: "card pad", style: "margin-top:16px"},
       $("h3", {style: "font-size:15px;margin:0 0 6px"}, "Bosch bikes nearby"), list),
     debugBox()];

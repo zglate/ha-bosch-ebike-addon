@@ -154,10 +154,13 @@ Check **Settings → System → Hardware** for a Bluetooth adapter and that the 
 PAIRING_FAILED = """\
 Pairing with the Bosch eBike `{address}` didn't complete: *{reason}*
 
-Put the bike in pairing mode: switch it on (don't ride), press and hold the \
-System Controller's **on/off button for more than 3 seconds** and let go when \
-the **top bar of its charge indicator flashes blue**. Then press **This is my \
-bike** again on {bridge}.
+Put the bike in pairing mode (switch it on, don't ride):
+- **With a display** (Kiox, Purion): open its Bluetooth / pairing screen.
+- **System Controller only:** hold its **on/off button for more than 3 \
+seconds** and let go when the **top bar of its charge indicator flashes blue**.
+
+Then press the same button again on {bridge} (**This is my bike**, or **Use \
+this one** under Replace controller).
 """
 
 MCSP_CHECK = """\

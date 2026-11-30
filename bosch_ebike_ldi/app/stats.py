@@ -205,7 +205,7 @@ def samples_from_captures(paths, address: str) -> list:
                     elif e.get("kind") == "datapoint" and e.get("status") == "SUCCESS" \
                             and e.get("value") is not None:
                         dp, v = e.get("id"), e.get("value")
-                        if dp == "0x0088":
+                        if dp == "0x00BC":           # charge as the display shows it (= LDI)
                             out.append((t, v, None, None))
                         elif dp == "0x0089":
                             out.append((t, None, bool(v), None))

@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.9.3 – the charge the display shows; pairing help for bikes with a display
+
+- **The full datapoint sweep runs again when the controller changes** (e.g.
+  a Kiox 400C replacing the System Controller), not only for new drive-unit
+  firmware: a display answers datapoints the System Controller didn't. Bikes
+  swept by an earlier version sweep once more after this update.
+
+- **Charge now matches the bike's display.** The bike reports two figures:
+  its battery's own state of charge and the charge for the rider (without the
+  battery's reserve), which is what the display and live data show, a few %
+  lower (38 % vs 34 % on a real bike). The page, the charge history and the
+  fully-charged notification now use the display's figure; Home Assistant
+  gets a **Battery Charge** sensor with it, and the old one is renamed
+  **Battery Charge (cells)**.
+- **Replace controller says plainly that it's only for the same bike** after
+  a new display or controller, and that a second eBike is added with Add
+  another bike; the confirmation repeats it.
+- The live-data card is now **Live bike data** and says what it adds when
+  you're not riding: charge and charger in real time while charging, so
+  "full in about", the fully-charged notice and the charging history are
+  accurate.
+
+- Pairing-mode instructions (page, "pairing failed" notification, docs) now
+  cover bikes with a display (Kiox, Purion: open its Bluetooth / pairing
+  screen), not only the System Controller's blue flash. The notification also
+  points to **Use this one** when the failed pairing was a Replace controller.
+- Checked on a real bike: Replace controller moved a Performance Line CX from
+  its System Controller to a newly fitted Kiox 400C; same drive-unit serial,
+  name, history and Home Assistant entities kept, full readings work through
+  the 400C.
+
 ## 0.9.2 – replace controller
 
 - **Replace controller** (Bike settings): when a new display or controller

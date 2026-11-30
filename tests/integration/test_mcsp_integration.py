@@ -249,6 +249,23 @@ def test_sweep_runs_once_per_firmware(harness):
     assert reads_after - reads_before < 200          # start-up set only, no sweep
 
 
+def test_sweep_runs_again_when_the_controller_changes(harness):
+    """Same drive-unit firmware, but a Kiox 400C replaced the System
+    Controller: it answers other datapoints, so sweep once more."""
+    controller = {"0x206f": "0a11" + b"System Controller".hex(),
+                  "0x206b": "0a07" + b"21.11.0".hex()}
+    connect_mcsp_bike(harness, values={**VALUES, **controller})
+    wait_sweep_done(harness)
+    harness.control.Disconnect(BIKE)
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline",
+             "offline")
+    enable_mcsp(harness, values={**VALUES, "0x206f": "0a09" + b"Kiox 400C".hex(),
+                                 "0x206b": "0a07" + b"15.12.3".hex()})
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))
+    wait_for(lambda: status(harness).get("state", "").startswith("sweeping"),
+             "second sweep for the new controller", timeout=60)
+
+
 def test_sweep_pauses_while_the_bike_is_moving(harness):
     harness.start_bridge()
     enable_mcsp(harness)

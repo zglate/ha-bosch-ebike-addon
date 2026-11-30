@@ -139,6 +139,7 @@ CURATED_READS = [
     0x20E2,                                             # update ready for install
     0x1819, 0x186D, 0x189D, 0x18AC, 0x184F,             # hours, motor odometer, statistics
     0x180C, 0x180D, 0x188B,                             # assist mode names and limits
+    0x00BC,                                             # charge as the display shows it
     0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x0091, 0x0094, 0x0095, 0x0096,
     0x009C, 0x00A0, 0x00A1, 0x00B0, 0x00B1, 0x00B4, 0x00D2, 0x00D7, 0x00D8,
     0x00D9, 0x00DC, 0x00E2,                             # battery
@@ -149,7 +150,7 @@ CURATED_READS = [
 CURATED_SUBSCRIBES = [
     0x208E,                                             # keyExchangePending
     0x185D, 0x1815, 0x1814, 0x185C, 0x1809, 0x1857,     # motor power, torque, mode, range
-    0x0088, 0x0089, 0x008A, 0x008B, 0x0094, 0x1884,     # battery live values, temps
+    0x00BC, 0x0088, 0x0089, 0x008A, 0x008B, 0x0094, 0x1884,   # battery live values, temps
 ]
 
 # What the real Flow app reads and subscribes to while starting up (observed
@@ -231,7 +232,10 @@ ENTITIES = [
            "temperature", "measurement"),
     Entity(0x1884, "drive_pcb_temperature", "Drive Unit Temperature", "°C",
            "temperature", "measurement"),
-    Entity(0x0088, "state_of_charge", "Battery Charge (MCSP)", "%", "battery", "measurement"),
+    # Two charge figures: 0x00BC is what the bike's display (and LDI) shows,
+    # without the battery's reserve; 0x0088 is the battery's own, a few % higher.
+    Entity(0x00BC, "charge_for_rider", "Battery Charge", "%", "battery", "measurement"),
+    Entity(0x0088, "state_of_charge", "Battery Charge (cells)", "%", "battery", "measurement"),
     Entity(0x1818, "odometer_m", "Odometer (MCSP)", "m", "distance", "total_increasing"),
     Entity(0x00D8, "battery_health", "Battery State of Health", "%", None, "measurement"),
     Entity(0x0096, "charge_cycles", "Charge Cycles", None, None, "total_increasing"),

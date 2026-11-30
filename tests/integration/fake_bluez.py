@@ -471,7 +471,12 @@ class Control(dbus.service.Object):
 
     @dbus.service.method("test.FakeBluez", in_signature="ss")
     def EnableMcsp(self, address, config_json):
-        self.mcsp_config[address.upper()] = json.loads(config_json)
+        config = json.loads(config_json)
+        self.mcsp_config[address.upper()] = config
+        bike = self.bikes.get(address.upper())
+        if bike is not None:        # already set up: new values for the next session
+            bike.values = {int(k, 16): bytes.fromhex(v)
+                           for k, v in config.get("values", {}).items()}
 
     @dbus.service.method("test.FakeBluez", in_signature="says")
     def AdvertiseNamed(self, address, payload, name):
