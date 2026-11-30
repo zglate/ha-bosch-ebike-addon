@@ -72,3 +72,32 @@ def test_a_finished_charge_counts_while_still_plugged_in():
     s = stats.summary(h)
     assert s["last_charge"]["minutes"] == 265 and s["charges"] == 1
     assert s["charging"]["full"] is True
+
+
+# ── Tricks over time ─────────────────────────────────────────────────────────
+
+def test_trick_entries_add_up_to_lifetime_totals_and_records():
+    log = {}
+    # Day 1: 7 jumps, 1 wheelie, best air 800 ms, height 45 (sint32 ZigZag: 90).
+    assert stats.record_tricks(log, "a1", stats.trick_entry(
+        {"1": 7, "2": 1, "7": 800, "10": 90}, 1795000000))
+    # Day 2: 3 jumps, 2 manuals, bigger air.
+    assert stats.record_tricks(log, "a2", stats.trick_entry(
+        {"1": 3, "3": 2, "7": 1200}, 1795090000))
+    s = stats.trick_summary(log)
+    assert (s["jumps"], s["wheelies"], s["manuals"], s["days"]) == (10, 1, 2, 2)
+    assert s["best_air"] == {"value": 1200, "t": 1795090000}
+    assert s["best_jump_height"] == {"value": 45, "t": 1795000000}
+
+
+def test_the_same_activity_is_updated_not_counted_twice():
+    log = {}
+    stats.record_tricks(log, "a1", stats.trick_entry({"1": 2}, 1795000000))
+    stats.record_tricks(log, "a1", stats.trick_entry({"1": 5}, 1795000000))   # later that day
+    assert stats.trick_summary(log)["jumps"] == 5
+    assert not stats.record_tricks(log, "a1", stats.trick_entry({"1": 5}, 1795000000))
+
+
+def test_a_day_without_tricks_isnt_logged():
+    assert stats.trick_entry({}) is None and stats.trick_entry({"1": 0}) is None
+    assert stats.trick_summary({}) is None

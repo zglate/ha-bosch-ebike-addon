@@ -1419,6 +1419,8 @@ class EbikeBridge:
         if dp_id in datapoints.ACTIVITY:          # the bike's ride computer
             ride = bike.setdefault("mcsp_state", {}).setdefault("ride", {})
             ride[datapoints.ACTIVITY[dp_id]] = value
+            if dp_id in (0x2241, 0x2242, 0x2256):  # activity id, start, tricks
+                self._record_tricks(addr, ride)
         if dp_id == 0x109A:                       # the bike's current messages
             bike.setdefault("mcsp_state", {})["messages"] = faults.find(value)
         if dp_id == mcsp.GET_REMOTE_BATTERY and isinstance(value, dict):
@@ -1768,6 +1770,18 @@ class EbikeBridge:
                 best = (when, value)
         return best[1] if best else None
 
+    def _record_tricks(self, addr: str, ride: dict) -> None:
+        """Add this activity's tricks to the bike's lifetime log (stats.py)."""
+        aid = ride.get("activity_id")
+        if isinstance(aid, dict):
+            aid = aid.get("1", aid.get(1))
+        entry = stats.trick_entry(ride.get("tricks"), ride.get("start_time"))
+        if not aid or entry is None:
+            return
+        memory = self._explorer_state.setdefault(addr, {})
+        if stats.record_tricks(memory.setdefault("trick_log", {}), str(aid), entry):
+            self._save_state()
+
     def _ride_for_page(self, addr: str, mcsp_values: dict) -> dict | None:
         """The bike's ride computer holds only its current activity, which it
         resets by its automatic-reset setting (0x2250; "midnight" on the first
@@ -1836,6 +1850,7 @@ class EbikeBridge:
                     "mcsp": (merged := {**saved.get("mcsp", {}),
                                         **(bike.get("mcsp_state") or {})}),
                     "ride": self._ride_for_page(addr, merged),
+                    "tricks_all": stats.trick_summary(memory.get("trick_log") or {}),
                     "model": identity.get("DriveUnit", {}).get("productName"),
                     "battery": identity.get("Battery", {}).get("productName"),
                     "last_read": memory.get("mcsp_window"),

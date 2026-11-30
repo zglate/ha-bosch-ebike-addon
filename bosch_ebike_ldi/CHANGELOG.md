@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.9.7 – all-time tricks, a leaner ride card
+
+- **All-time tricks:** the bike only counts tricks per day (until its
+  automatic reset) and keeps no totals, so the add-on now records each day's
+  trick stats it reads (by the bike's activity id) and adds them up: lifetime
+  jumps, wheelies, manuals and stoppies, plus your biggest air with its date.
+  Shown in one line under the last ride. A day only counts if the bike is
+  read before its reset, e.g. when you plug in that evening. Units as the bike
+  sends them: air time is shown assuming milliseconds (to be confirmed on a
+  real ride).
+- **Leaner "Last ride, from the bike":** started, distance and moving time,
+  average and top speed, energy, tricks and best air. Power, cadence, heart
+  rate, calories, assist-mode split, brake events and the Strava note are no
+  longer shown (still in the debug capture).
 
 - Correction to 0.9.1: the bike doesn't start a new activity on every wake.
   It resets it by its automatic-reset setting (the first real bike reports

@@ -461,36 +461,38 @@ function rideCard(b) {
   const km = odo != null && r.start_odometer_m != null ? (odo - r.start_odometer_m) / 1000 : null;
   const when = r.start_time ? new Date(r.start_time * 1000).toLocaleString(undefined,
     {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : null;
-  const t = r.tricks || {}, br = r.brakes || {};
+  const t = r.tricks || {};
   const n = (o, k) => o[k] ?? o[String(k)] ?? 0;
-  const tricks = [["jump", n(t, 1)], ["wheelie", n(t, 2)], ["manual", n(t, 3)], ["stoppie", n(t, 13)]]
-    .filter(([, c]) => c).map(([w, c]) => c + " " + w + (c === 1 ? "" : "s")).join(" · ");
-  const names = (m.range_by_mode ? ["OFF", ...Object.keys(m.range_by_mode)] : null);
-  const modes = Array.isArray(r.assist_m) && names ? r.assist_m.map((v, i) => [names[i], v])
-    .filter(([nm, v]) => nm && v > 0).map(([nm, v]) => nm + " " + fmt(v / 1000, 1) + " km").join(" · ") : null;
   const rows = [
     ["Started", when],
-    ["Distance", km != null && km >= 0 ? fmt(km, 1) + " km" : null],
-    ["Moving time", r.moving_seconds != null ? dur(r.moving_seconds / 60) : null],
+    ["Distance · moving time", km != null && km >= 0 ? fmt(km, 1) + " km" +
+      (r.moving_seconds != null ? " · " + dur(r.moving_seconds / 60) : "") : null],
     ["Average · top speed", r.average_speed != null ? fmt(r.average_speed, 1) + " · " +
       fmt(r.maximum_speed, 1) + " km/h" : null],
-    ["Your power (avg · max)", r.average_power ? fmt(r.average_power) + " · " + fmt(r.maximum_power) + " W" : null],
-    ["Cadence (avg · max)", r.average_cadence ? fmt(r.average_cadence) + " · " + fmt(r.maximum_cadence) + " rpm" : null],
-    ["Heart rate (avg · max)", r.average_heart_rate ? fmt(r.average_heart_rate) + " · " +
-      fmt(r.maximum_heart_rate) + " bpm" : null],
     ["Energy used", r.energy_wh != null ? fmt(r.energy_wh) + " Wh" : null],
-    ["Calories", r.calories ? fmt(r.calories) + " kcal" : null],
-    ["Assist modes", modes || null],
-    ["Tricks", tricks || (r.tricks ? "none" : null)],
-    ["Brake events", r.brakes ? n(br, 1) + (n(br, 2) ? " · " + n(br, 2) + " with ABS" : "") : null],
+    ["Tricks", trickText(t) || (r.tricks ? "none" : null)],
+    ["Best air", n(t, 7) ? secs(n(t, 7)) : null],
   ].filter(([, v]) => v != null && v !== "");
-  const strava = km != null && r.moving_seconds ? "For Strava's manual entry: " + fmt(km, 1) +
-    " km, moving time " + dur(r.moving_seconds / 60) + (when ? ", started " + when : "") + "." : null;
-  const card = section("road", "Last ride, from the bike", [rowsEl(rows),
-    $("div", {class: "hint", style: "margin-top:12px"}, "The bike's own ride computer, read at the " +
-      "last full reading (no map: the route needs the phone's GPS)." + (strava ? " " + strava : ""))]);
+  const card = section("road", "Last ride, from the bike", [rowsEl(rows), allTimeTricks(b)]);
   card.classList.add("wide");
   return card;
+}
+const secs = ms => fmt(ms / 1000, 1) + " s";           // the bike's durations: ms (to be confirmed)
+function trickText(t) {
+  const n = k => t[k] ?? t[String(k)] ?? 0;
+  return [["jump", n(1)], ["wheelie", n(2)], ["manual", n(3)], ["stoppie", n(13)]]
+    .filter(([, c]) => c).map(([w, c]) => c + " " + w + (c === 1 ? "" : "s")).join(" · ");
+}
+// All-time tricks: added up by this app, one entry per day it read the bike.
+function allTimeTricks(b) {
+  const a = b.tricks_all;
+  if (!a) return null;
+  const counts = trickText({1: a.jumps, 2: a.wheelies, 3: a.manuals, 13: a.stoppies});
+  const best = a.best_air ? "biggest air " + secs(a.best_air.value) +
+    (a.best_air.t ? " (" + day(a.best_air.t) + ")" : "") : null;
+  return $("div", {class: "hint", style: "margin-top:12px"},
+    $("b", {}, "All time: "), [counts, best].filter(Boolean).join(" · ") || "no tricks yet",
+    " (counted over " + a.days + " day" + (a.days === 1 ? "" : "s") + " with tricks)");
 }
 function rowsEl(list) {
   return $("div", {class: "rows"}, list.map(([l, r]) => [$("div", {class: "l"}, l), $("div", {class: "r"}, r)]));

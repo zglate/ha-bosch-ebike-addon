@@ -46,8 +46,9 @@ to it.
   - battery health, charge cycles, distance and motor hours;
   - **messages from the bike** (Bosch fault codes, with what to do);
   - **last ride, from the bike**: the bike's own ride computer (distance,
-    moving time, speeds, your power, energy, jumps and other tricks; no map,
-    which needs the phone's GPS). The bike keeps only its current activity
+    moving time, speeds, energy, jumps and other tricks, best air; no map,
+    which needs the phone's GPS), and **all-time tricks** added up by this
+    app from every day it read (the bike keeps no totals itself). The bike keeps only its current activity
     and resets it automatically, by default at midnight (other choices: 2 or
     4 hours without movement, or 7 days). So a ride shows up when the bike is
     read later the same day, for example when you plug it in after riding;

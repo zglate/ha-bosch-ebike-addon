@@ -214,3 +214,59 @@ def samples_from_captures(paths, address: str) -> list:
         except OSError:
             continue
     return sorted(out, key=lambda x: x[0])
+
+
+# ── Tricks over time ─────────────────────────────────────────────────────────
+# The bike counts tricks per activity only (reset by its automatic-reset
+# setting, e.g. midnight) and has no lifetime trick totals. So the add-on
+# keeps one small entry per activity it managed to read, keyed by the
+# activity id, and adds them up. Units as the bike sends them (to be confirmed
+# on a real ride): durations most likely ms, distances and heights most
+# likely cm. A day the bike isn't read before its reset is missed.
+
+TRICK_FIELDS = {"jumps": 1, "wheelies": 2, "manuals": 3, "stoppies": 13,
+                "air": 7, "jump_distance": 4, "jump_height": 10}
+_SIGNED = {"jump_height"}           # sint32 on the wire (ZigZag)
+TRICK_LOG_MAX = 3000                 # activities kept (about eight years of daily rides)
+
+
+def trick_entry(tricks: dict, start_time=None) -> dict | None:
+    """One activity's TrickStats ({"1": jumps, ...}) -> compact entry, or None
+    when nothing happened."""
+    if not isinstance(tricks, dict):
+        return None
+    entry = {}
+    for name, number in TRICK_FIELDS.items():
+        value = tricks.get(str(number), tricks.get(number))
+        if isinstance(value, int) and value:
+            entry[name] = (value >> 1) ^ -(value & 1) if name in _SIGNED else value
+    if not entry:
+        return None
+    if isinstance(start_time, (int, float)):
+        entry["t"] = int(start_time)
+    return entry
+
+
+def record_tricks(log: dict, activity_id: str, entry: dict) -> bool:
+    """Keep the latest entry per activity (counts grow during the day)."""
+    if not activity_id or not entry or log.get(activity_id) == entry:
+        return False
+    log[activity_id] = entry
+    while len(log) > TRICK_LOG_MAX:
+        oldest = min(log, key=lambda k: log[k].get("t", 0))
+        del log[oldest]
+    return True
+
+
+def trick_summary(log: dict) -> dict | None:
+    """Lifetime counts and records (with when) from the per-activity log."""
+    if not log:
+        return None
+    out = {name: sum(e.get(name, 0) for e in log.values())
+           for name in ("jumps", "wheelies", "manuals", "stoppies")}
+    out["days"] = len(log)
+    for name in ("air", "jump_height", "jump_distance"):
+        best = max(log.values(), key=lambda e: e.get(name, 0))
+        if best.get(name):
+            out["best_" + name] = {"value": best[name], "t": best.get("t")}
+    return out

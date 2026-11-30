@@ -1181,3 +1181,19 @@ def test_an_add_on_reading_doesnt_count_as_live_data_set_up(harness):
     harness.control.Advertise(BIKE, ADVERT, True)
     assert window_end(harness, timeout=60)["outcome"] == "replies"
     assert page_state_now()["bikes"][0]["live_setup"] is False
+
+
+def test_tricks_are_added_up_per_activity_for_all_time_totals(harness):
+    values = {**VALUES, "0x0089": "0801",
+              "0x2241": "0a06" + b"day001".hex(),        # activity id
+              "0x2243": "08902b",                        # moving 5520 s
+              "0x2245": "08eaf603",                      # start odometer
+              "0x2256": "0807100138a006"}                # 7 jumps, 1 wheelie, best air 800
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": values,
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    bike = wait_for(lambda: (b := page_state_now().get("bikes", [{}])[0]) and b.get("tricks_all")
+                    and b, "all-time tricks", timeout=60)
+    assert bike["tricks_all"]["jumps"] == 7 and bike["tricks_all"]["days"] == 1
+    assert bike["tricks_all"]["best_air"]["value"] == 800
