@@ -347,7 +347,10 @@ function ago(iso) {
 }
 // The % the bike's display shows (no reserve); the battery's own figure only
 // if the bike hasn't sent that one yet.
-const charge = b => b.ldi.battery_soc ?? b.mcsp.charge_for_rider ?? b.mcsp.state_of_charge ?? null;
+// Live value, else the newest from live data or readings (charge_latest),
+// else the last full reading.
+const charge = b => b.ldi.battery_soc ?? (b.charge_latest || {}).pct ?? b.mcsp.charge_for_rider
+  ?? b.mcsp.state_of_charge ?? null;
 function dur(min) {
   if (min == null) return null;
   const h = Math.floor(min / 60), m = Math.round(min % 60);
@@ -357,7 +360,8 @@ function day(t) {
   return new Date(t * 1000).toLocaleDateString(undefined, {month: "short", day: "numeric"});
 }
 const km = b => b.ldi.odometer_km ?? (b.mcsp.odometer_m != null ? b.mcsp.odometer_m / 1000 : null);
-const charging = b => b.ldi.charger_connected ?? b.mcsp.charging_active ?? null;
+const charging = b => b.ldi.charger_connected ?? (b.charge_latest || {}).charger
+  ?? b.mcsp.charging_active ?? null;
 // The charge ring shows what the bike says now, or a recent value with its
 // age ("96% · 29 min ago"). Older than RECENT_SEC it is unknown: the last
 // value could be days old.
@@ -365,7 +369,8 @@ const RECENT_SEC = 6 * 3600;
 const current = b => b.live || b.reading;
 // When the charge shown offline was read: the full reading's own time, not
 // "last heard" (an advert says nothing about the charge).
-const valueTime = b => b.mcsp.last_seen || (b.last_good && b.last_good.at) || null;
+const valueTime = b => (b.charge_latest || {}).at || b.mcsp.last_seen
+  || (b.last_good && b.last_good.at) || null;
 const recent = b => !current(b) && valueTime(b)
   && (Date.now() - Date.parse(valueTime(b))) / 1000 < RECENT_SEC;
 const ringPct = b => current(b) || recent(b) ? charge(b) : null;
@@ -379,9 +384,10 @@ function status(b) {
   if (b.live) return ["live", (b.live_now ? "Live data" : "Connected") +
     (charging(b) ? " · charging" : "")];
   const seen = ago(b.last_seen);
-  return ["", seen ? "Not connected · seen " + seen : "Not seen yet"];
+  return ["", seen ? "Not connected · last heard " + seen : "Not heard yet"];
 }
-const REASON = {peek: "when plugged in", charging: "while charging", button: "on request", explored: "on request"};
+const REASON = {peek: "when plugged in", charging: "while charging", button: "on request",
+                explored: "on request", ride: "after a ride", "sound test": "on request"};
 function freshness(b) {
   if (b.last_good) return "Full details from " + ago(b.last_good.at) + " (" + (REASON[b.last_good.reason] || "") + ")";
   return "No full details yet";
@@ -442,8 +448,6 @@ function statsCard(b) {
   if (lc) rows.push(["Last charge", Math.round(lc.start_soc) + "% → " + Math.round(lc.end_soc) +
     "% in " + dur(lc.minutes) + " (" + day(lc.start_t) + ")"]);
   if (s.full_charge_minutes) rows.push(["A full charge takes about", dur(s.full_charge_minutes)]);
-  if (lr) rows.push(["Ridden between charges", fmt(lr.km, 1) + " km" + (lr.used_pct != null ? " · " +
-    Math.round(lr.used_pct) + "% of the battery" : "") + (lr.wh ? " · " + fmt(lr.wh) + " Wh" : "")]);
   if (s.wh_per_km) rows.push(["Energy per km", fmt(s.wh_per_km, 1) + " Wh/km"]);
   if (s.range_full_km) rows.push(["A full battery is good for", "about " + s.range_full_km +
     " km the way you ride"]);
@@ -452,28 +456,33 @@ function statsCard(b) {
   return section("cycle", "Charging & riding", rows.length ? rowsEl(rows)
     : $("div", {class: "empty"}, "Builds up as you charge and ride."));
 }
+// Rides: one per stretch the odometer moved between sightings of the bike
+// (charged in between or not), newest first. Riding time, speed and tricks
+// come from the bike's own activity when it was read after the ride.
 function rideCard(b) {
-  // The last activity on the bike's ride computer that actually moved (the
-  // bike starts a new activity at each power-on); null until one is seen.
-  const r = b.ride || {}, m = b.mcsp || {};
-  if (!b.ride) return null;
-  const odo = r.end_odometer_m ?? m.odometer_m;
-  const km = odo != null && r.start_odometer_m != null ? (odo - r.start_odometer_m) / 1000 : null;
-  const when = r.start_time ? new Date(r.start_time * 1000).toLocaleString(undefined,
-    {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : null;
-  const t = r.tricks || {};
-  const n = (o, k) => o[k] ?? o[String(k)] ?? 0;
-  const rows = [
-    ["Started", when],
-    ["Distance · moving time", km != null && km >= 0 ? fmt(km, 1) + " km" +
-      (r.moving_seconds != null ? " · " + dur(r.moving_seconds / 60) : "") : null],
-    ["Average · top speed", r.average_speed != null ? fmt(r.average_speed, 1) + " · " +
-      fmt(r.maximum_speed, 1) + " km/h" : null],
-    ["Energy used", r.energy_wh != null ? fmt(r.energy_wh) + " Wh" : null],
-    ["Tricks", trickText(t) || (r.tricks ? "none" : null)],
-    ["Best air", n(t, 7) ? secs(n(t, 7)) : null],
-  ].filter(([, v]) => v != null && v !== "");
-  const card = section("road", "Last ride, from the bike", [rowsEl(rows), allTimeTricks(b)]);
+  const rides = b.rides || [];
+  if (!rides.length && !b.tricks_all) return null;
+  const items = rides.map(r => {
+    const a = r.activity, t = (a && a.tricks) || {};
+    const start = (a && a.start_t) || r.from_t;
+    const when = new Date(start * 1000).toLocaleString(undefined,
+      {weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+    const tricks = trickText({1: t.jumps, 2: t.wheelies, 3: t.manuals, 13: t.stoppies});
+    const facts = [
+      fmt(r.km, 1) + " km",
+      r.used_pct != null ? Math.round(r.used_pct) + "% battery" + (r.wh ? " (" + fmt(r.wh) + " Wh)" : "") : null,
+      a && a.moving_s ? dur(a.moving_s / 60) + " riding" : null,
+      a && a.max ? "top " + fmt(a.max, 1) + " km/h" : null,
+      tricks ? (a.partial ? "at least " : "") + tricks : null,
+      t.air ? "best air " + secs(t.air) : null,
+    ].filter(Boolean).join(" · ");
+    return $("div", {class: "ride"}, $("div", {style: "font-weight:600"}, when),
+                                       $("div", {class: "small"}, facts));
+  });
+  const card = section("road", "Rides", [
+    items.length ? $("div", {style: "display:grid;gap:10px"}, items)
+      : $("div", {class: "empty"}, "Shows up after the next ride."),
+    allTimeTricks(b)]);
   card.classList.add("wide");
   return card;
 }

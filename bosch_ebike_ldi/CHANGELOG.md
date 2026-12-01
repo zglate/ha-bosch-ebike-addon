@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.8 – rides you can tell apart, and the charge that's actually current
+
+- **Rides:** each stretch the odometer moved between two sightings of the
+  bike is its own ride, charged in between or not: when, distance and
+  battery used, plus riding time, top speed, tricks and best air when the
+  bike's ride computer was read after it. The last three replace "Last ride,
+  from the bike" and the "Ridden between charges" row. A ride is attached to
+  the bike's activity only when that activity started inside it; one that
+  started later (bike switched off and on mid-ride) is marked "at least".
+- **Back from a ride, the add-on reads the ride first.** The bike keeps its
+  ride computer only until it's switched off (a new activity starts at every
+  power-on), and readings at plug-in were always too late. Now the check
+  that runs when the bike is heard reads the ride (about 10 s) when the
+  odometer moved, and with live data set up the same short reading happens
+  once when the bike comes home and stands still. Leaving for a ride still
+  lets go at once. Checks never start the bike-wide datapoint rescan.
+- **The charge shown is the newest one**, from live data or readings. It said
+  "64 % · 3 h ago" while live data had shown the bike charging to 100 %,
+  because live values were dropped when the link ended. The status line says
+  "last heard" (any sign of the bike), the charge says when it was measured.
+- Fixed: on first start, the one-time history rebuild could throw away live
+  data that arrived meanwhile.
+
 ## 0.9.7 – all-time tricks, a leaner ride card
 
 - **All-time tricks:** the bike only counts tricks per activity and keeps no

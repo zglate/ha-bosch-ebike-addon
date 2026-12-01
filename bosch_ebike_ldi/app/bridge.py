@@ -1071,6 +1071,7 @@ class EbikeBridge:
         if bike:
             bike["state"] = {}
             bike["char_path"] = None
+            bike.pop("_ride_read_started", None)
             self._end_session(bike_addr, "disconnected")
         self._capture.event("bike_offline", bike=bike_addr)
         if bike_addr in self._known_bikes:
@@ -1159,6 +1160,7 @@ class EbikeBridge:
         self._check_full(bike_addr, soc, bike["state"].get("charger_connected"))
         self._history_sample(bike_addr, soc, bike["state"].get("charger_connected"),
                              bike["state"].get("odometer_km"))
+        self._maybe_read_ride(bike_addr, bike)
         log.debug("[%s] state update: %s", bike["name"], data)
 
     # ── Device lifecycle ──────────────────────────────────────────────────────
@@ -1287,6 +1289,9 @@ class EbikeBridge:
         datapoints the System Controller didn't)."""
         if not self._auto_sweep:
             return False
+        w = self._window
+        if w is not None and w["addr"] == addr and w["reason"] in ("peek", "ride"):
+            return False                     # a short check never holds the bike for a sweep
         memory = self._explorer_state.get(addr, {})
         if memory.get("swept_firmware") != (firmware or "unknown"):
             return True
@@ -1374,8 +1379,10 @@ class EbikeBridge:
             if w["charging"]:
                 w["reason"] = "charging"
                 log.info("[%s] The bike is charging: reading everything", addr)
+            elif w.get("odo_seen"):
+                self._decide_peek(w)
             else:
-                self._end_window("not charging: left the bike to the Flow app")
+                w["await_odo"] = time.monotonic()      # decide once the odometer is in
         if dp_id in datapoints.IDENTITY:
             self._on_identity(addr, dp_id, value)
         if dp_id in (0x180D, 0x180C) and isinstance(value, list):
@@ -1403,6 +1410,10 @@ class EbikeBridge:
             self._history_sample(addr, None, bool(value), None)
         elif dp_id == 0x1818 and isinstance(value, (int, float)):
             self._history_sample(addr, None, None, value / 1000)
+            if w is not None and w["addr"] == addr:
+                w["odo_seen"] = True
+                if w.get("await_odo") is not None:
+                    self._decide_peek(w)
         elif dp_id == 0x00D8 and value is not None:
             memory = self._explorer_state.setdefault(addr, {})
             if "health_first" not in memory:
@@ -1771,16 +1782,105 @@ class EbikeBridge:
         return best[1] if best else None
 
     def _record_tricks(self, addr: str, ride: dict) -> None:
-        """Add this activity's tricks to the bike's lifetime log (stats.py)."""
+        """Add this activity's tricks to the bike's lifetime log (stats.py),
+        and remember activities that moved, to attach them to rides."""
         aid = ride.get("activity_id")
         if isinstance(aid, dict):
             aid = aid.get("1", aid.get(1))
-        entry = stats.trick_entry(ride.get("tricks"), ride.get("start_time"))
-        if not aid or entry is None:
+        if not aid:
             return
         memory = self._explorer_state.setdefault(addr, {})
-        if stats.record_tricks(memory.setdefault("trick_log", {}), str(aid), entry):
+        changed = False
+        entry = stats.trick_entry(ride.get("tricks"), ride.get("start_time"))
+        if entry is not None:
+            changed |= stats.record_tricks(memory.setdefault("trick_log", {}), str(aid), entry)
+        start = ride.get("start_odometer_m")
+        if isinstance(start, (int, float)) and ((ride.get("moving_seconds") or 0) > 0
+                                                or entry is not None):
+            acts = memory.setdefault("activities", {})
+            act = {"start_t": ride.get("start_time"), "start_km": start / 1000,
+                   "moving_s": ride.get("moving_seconds"), "avg": ride.get("average_speed"),
+                   "max": ride.get("maximum_speed"), "wh": ride.get("energy_wh"),
+                   "tricks": entry}
+            if acts.get(str(aid)) != act:
+                acts[str(aid)] = act
+                while len(acts) > 30:
+                    del acts[min(acts, key=lambda k: acts[k].get("start_t") or 0)]
+                changed = True
+        if changed:
             self._save_state()
+
+    RIDE_READ_RECENT_SEC = 1800      # a ride that ended this recently can still be read
+
+    def _back_from_ride(self, addr: str) -> bool:
+        """The odometer moved since the bike was last seen standing (a ride in
+        progress in the history, or one that just ended) and its activity
+        hasn't been read since: the bike's ride computer still holds it only
+        until the bike is switched off."""
+        memory = self._explorer_state.get(addr, {})
+        h = memory.get("history") or {}
+        trip = h.get("trip")
+        last_end = trip.get("to_t") if trip else ((h.get("trips") or [{}])[-1].get("to_t"))
+        if not last_end or time.time() - last_end > self.RIDE_READ_RECENT_SEC:
+            return False
+        return (memory.get("ride_read_t") or 0) < last_end
+
+    def _decide_peek(self, w: dict) -> None:
+        """Not charging: leaving for a ride (let go at once, the Flow app gets
+        the bike) or back from one (read the ride first, a few seconds)."""
+        w.pop("await_odo", None)
+        if self._back_from_ride(w["addr"]):
+            w["reason"] = "ride"
+            log.info("[%s] Back from a ride: reading the bike's ride computer before "
+                     "letting go", w["addr"])
+        else:
+            self._end_window("not charging: left the bike to the Flow app")
+
+    def _maybe_read_ride(self, addr: str, bike: dict) -> None:
+        """On the bike's own live-data link (which doesn't answer readings):
+        back from a ride and standing still, so read the ride once, the way a
+        full reading does (live data pauses for a few seconds)."""
+        st = bike.get("state") or {}
+        if bike.get("central") or not bike.get("char_path") or self._window is not None \
+                or not (self._mcsp_connect and self._use_mcsp) or bike.get("_ride_read_started") \
+                or st.get("in_motion") or st.get("speed_kmh"):
+            return
+        trip = ((self._explorer_state.get(addr, {}).get("history") or {}).get("trip") or {})
+        if trip.get("to_t") and time.time() - trip["to_t"] < 20:
+            return                                 # still rolling in: wait a moment
+        if not self._back_from_ride(addr):
+            return
+        bike["_ride_read_started"] = True
+        log.info("[%s] Back from a ride: reading the bike's ride computer", addr)
+        GLib.idle_add(lambda: self.start_window(addr=addr, reason="ride") and False)
+
+    def _rides_for_page(self, addr: str, recent: list) -> list:
+        """Recent rides (stats.py) with the bike's own activity attached when
+        it started inside the ride: riding time, speeds, tricks. If it started
+        later (the bike was switched off and on mid-ride) it covers only the
+        last part: marked partial."""
+        acts = list((self._explorer_state.get(addr, {}).get("activities") or {}).values())
+        out = []
+        for ride in recent:
+            r = dict(ride)
+            match = [a for a in acts if a.get("start_km") is not None
+                     and r["from_km"] - 0.05 <= a["start_km"] <= r["to_km"] - 0.01]
+            if match:
+                a = min(match, key=lambda a: a["start_km"])
+                r["activity"] = {**a, "partial": a["start_km"] > r["from_km"] + 0.1}
+            out.append(r)
+        return out
+
+    def _charge_latest(self, addr: str) -> dict | None:
+        """Newest charge and charger state from live data or readings (the
+        history's last values; both carry the display's figure)."""
+        last = ((self._explorer_state.get(addr, {}).get("history") or {}).get("last") or {})
+        if last.get("soc") is None:
+            return None
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds")
+        return {"pct": last["soc"], "at": iso(last["soc_t"]),
+                "charger": last.get("charger"),
+                "charger_at": iso(last["charger_t"]) if last.get("charger_t") else None}
 
     def _ride_for_page(self, addr: str, mcsp_values: dict) -> dict | None:
         """The bike's ride computer holds only its current activity. On the
@@ -1852,6 +1952,7 @@ class EbikeBridge:
                                         **(bike.get("mcsp_state") or {})}),
                     "ride": self._ride_for_page(addr, merged),
                     "tricks_all": stats.trick_summary(memory.get("trick_log") or {}),
+                    "charge_latest": self._charge_latest(addr),
                     "model": identity.get("DriveUnit", {}).get("productName"),
                     "battery": identity.get("Battery", {}).get("productName"),
                     "last_read": memory.get("mcsp_window"),
@@ -1862,10 +1963,11 @@ class EbikeBridge:
                                      and not bike.get("central")),
                     "trouble": (self._trouble.get(addr) or {}).get("count", 0),
                     "repairing": addr in self._repairing,
-                    "stats": stats.summary(memory.get("history") or {}, (
+                    "stats": (summ := stats.summary(memory.get("history") or {}, (
                         saved.get("mcsp", {}).get("system_usable_energy")
                         or (bike.get("mcsp_state") or {}).get("system_usable_energy")
-                        or self._battery_wh(addr))),
+                        or self._battery_wh(addr)))),
+                    "rides": self._rides_for_page(addr, summ.get("recent_rides") or []),
                     "health_first": memory.get("health_first"),
                     "sound_tests": memory.get("sound_tests") or [],
                     "sound_pending": (w or {}).get("sound"),
@@ -2274,6 +2376,12 @@ class EbikeBridge:
                 for t, soc, charger, km in samples:
                     stats.update(h, t, soc, charger, km)
                 memory = self._explorer_state.setdefault(addr, {})
+                # Live values that arrived while rebuilding are newer: keep them.
+                existing = memory.get("history") or {}
+                if (existing.get("last") or {}).get("t", 0) > (h.get("last") or {}).get("t", 0):
+                    for key in ("last", "seen", "trip", "cur", "anchor"):
+                        if key in existing:
+                            h[key] = existing[key]
                 memory["history"] = h
                 memory["history_backfilled"] = True
                 log.info("[%s] History rebuilt from %d earlier samples: %d charges, %d rides",
@@ -2453,6 +2561,12 @@ class EbikeBridge:
             return False
         bike = self._bikes.get(window["addr"], {})
         st = bike.get("mcsp_status") or {}
+        if window.get("await_odo") is not None and (
+                time.monotonic() - window["await_odo"] > 4
+                or str(st.get("state", "")).startswith("idle")):
+            self._decide_peek(window)              # no odometer came: treat as leaving
+            if self._window is not window:
+                return False
         ours = bool(bike.get("central") and bike.get("char_path"))
         if ours and window["outcome"] is None and (st.get("notifications")
                                                    or st.get("bike_requests")
@@ -2506,6 +2620,8 @@ class EbikeBridge:
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             state = self._explorer_state.setdefault(addr, {})
             state["mcsp_window"] = {"outcome": outcome, "at": now, "reason": w["reason"]}
+            if w["reason"] == "ride" or outcome == "replies":
+                state["ride_read_t"] = time.time()     # don't read the same ride again
             if outcome == "replies":
                 state["mcsp_central_ok"] = now
                 state["mcsp_last_read"] = {"at": now, "reason": w["reason"]}

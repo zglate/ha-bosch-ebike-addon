@@ -101,3 +101,48 @@ def test_the_same_activity_is_updated_not_counted_twice():
 def test_a_day_without_tricks_isnt_logged():
     assert stats.trick_entry({}) is None and stats.trick_entry({"1": 0}) is None
     assert stats.trick_summary({}) is None
+
+
+# ── Rides split by odometer between sightings ──────────────────────────────
+
+def feed(h, samples):
+    for t, soc, charger, km in samples:
+        stats.update(h, t, soc, charger, km)
+
+
+def test_charger_wakes_are_not_rides():
+    h = {}
+    feed(h, [(t, 60 + t // 3600, True, 152.615) for t in range(0, 8 * 3600, 7200)])
+    assert h.get("trips", []) == []
+
+
+def test_leaving_and_coming_back_on_live_data_is_one_ride():
+    h = {}
+    feed(h, [(0, 90, False, 100.0), (1, 90, False, 100.0)])          # live, at home
+    feed(h, [(3600, 75, False, 112.4)] + [(3600 + s, 75, False, 112.4) for s in range(1, 700, 60)])
+    (ride,) = h["trips"]
+    assert (ride["km"], ride["used_pct"], ride["from_t"], ride["to_t"]) == (12.4, 15, 1, 3600)
+
+
+def test_a_return_seen_only_at_plug_in_still_counts():
+    h = {}
+    feed(h, [(0, 80, False, 100.0)])
+    # The plug-in reading: charger first, then odometer, then the charge.
+    feed(h, [(5000, None, True, None), (5001, None, True, 110.0), (5002, 55, True, None)])
+    (ride,) = h["trips"]
+    assert (ride["km"], ride["used_pct"]) == (10.0, 25)
+
+
+def test_two_rides_with_a_stop_at_home_are_two_rides():
+    h = {}
+    feed(h, [(0, 90, False, 100.0)])
+    feed(h, [(t, 85, False, 100.0 + t / 1000) for t in range(60, 1260, 60)])      # riding nearby
+    feed(h, [(1200 + s, 85, False, 101.2) for s in range(60, 900, 60)])          # stop 14 min
+    feed(h, [(2200, 80, False, 103.0)] + [(2200 + s, 80, False, 103.0) for s in range(60, 720, 60)])
+    assert [r["km"] for r in h["trips"]] == [1.2, 1.8]
+
+
+def test_odometer_jitter_between_sources_is_no_ride():
+    h = {}
+    feed(h, [(t, 70, False, 152.615 if t % 120 else 152.62) for t in range(0, 3600, 60)])
+    assert h.get("trips", []) == []

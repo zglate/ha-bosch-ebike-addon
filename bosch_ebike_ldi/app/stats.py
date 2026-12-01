@@ -26,9 +26,77 @@ FRESH_SEC = 180              # a value is "current" for this long
 PENDING_SEC = 300            # values of a plug-in may arrive this long after it
 
 
+TRIP_JITTER_KM = 0.02         # odometer change below this is not movement
+TRIP_END_SEC = 600            # standing still this long (or plugging in) ends a ride
+TRIP_SOC_WAIT_SEC = 300       # the charge at the end may arrive this long after
+
+
 def update(h: dict, t: float, soc=None, charger=None, km=None) -> bool:
     """Feed one sample. Returns True when a charge or ride was opened/closed
-    (worth saving right away).
+    (worth saving right away)."""
+    trips = _trips(h, t, soc, charger, km)
+    return _charges(h, t, soc, charger, km) or trips
+
+
+def _trips(h: dict, t: float, soc, charger, km) -> bool:
+    """Rides as odometer gained between two sightings of the bike (live data
+    or readings), whether or not it was charged in between. A ride starts at
+    the last sighting before the odometer moved and ends when the bike stands
+    still for TRIP_END_SEC or is plugged in. The time between sightings is
+    time away, not riding time (that comes from the bike's activity)."""
+    seen = h.setdefault("seen", {})          # last odometer sighting {t, km, soc}
+    trip = h.get("trip")
+    changed = False
+    before = (seen.get("soc"), seen.get("soc_t", -1e18))   # the charge before this sample
+    if soc is not None:
+        seen["soc"], seen["soc_t"] = soc, t
+        if trip and trip.get("end_soc") is None and trip.get("closed_t") \
+                and t - trip["closed_t"] <= TRIP_SOC_WAIT_SEC:
+            trip["end_soc"] = soc
+    if km is not None:
+        last_km = seen.get("km")
+        if last_km is not None and km > last_km + TRIP_JITTER_KM:
+            if trip is None or trip.get("closed_t"):
+                if trip is not None:
+                    _finish_trip(h)
+                fresh = before[0] if before[1] >= seen.get("t", 0) - 120 else None
+                h["trip"] = trip = {"from_t": seen.get("t", t), "from_km": last_km,
+                                    "from_soc": fresh}
+                changed = True
+            trip["to_t"], trip["to_km"] = t, km
+        elif trip and not trip.get("closed_t") and abs(km - (last_km or km)) <= TRIP_JITTER_KM \
+                and (charger or t - trip.get("to_t", t) >= TRIP_END_SEC):
+            trip["closed_t"] = t
+            changed = True
+        seen["km"], seen["t"] = km, t
+    if trip and not trip.get("closed_t") and charger and trip.get("to_t"):
+        trip["closed_t"] = t
+        changed = True
+    if trip and trip.get("closed_t"):
+        if soc is not None and trip.get("end_soc") is None and t - trip["closed_t"] <= TRIP_SOC_WAIT_SEC:
+            trip["end_soc"] = soc
+        if trip.get("end_soc") is not None or t - trip["closed_t"] > TRIP_SOC_WAIT_SEC:
+            _finish_trip(h)
+            changed = True
+    return changed
+
+
+def _finish_trip(h: dict) -> None:
+    trip = h.pop("trip", None)
+    if not trip or trip.get("to_km") is None:
+        return
+    used = (trip["from_soc"] - trip["end_soc"]) \
+        if trip.get("from_soc") is not None and trip.get("end_soc") is not None else None
+    h.setdefault("trips", []).append({
+        "from_t": trip["from_t"], "to_t": trip["to_t"],
+        "from_km": trip["from_km"], "to_km": trip["to_km"],
+        "km": round(trip["to_km"] - trip["from_km"], 2),
+        "used_pct": round(used, 1) if used is not None else None})
+    h["trips"] = h["trips"][-KEEP:]
+
+
+def _charges(h: dict, t: float, soc=None, charger=None, km=None) -> bool:
+    """Charges, and rides between unplugging and the next plug-in (for Wh/km).
 
     A full reading delivers charge, charger and odometer as separate values,
     "charger connected" sometimes first; so a plug-in takes the charge and
@@ -162,7 +230,27 @@ def summary(h: dict, usable_wh=None) -> dict:
     if usable_wh and counted:
         wh_per_km = sum(r["used_pct"] / 100 * usable_wh for r in counted) / sum(
             r["km"] for r in counted)
+    recent = []
+    open_trip = h.get("trip")
+    if open_trip and open_trip.get("to_t"):          # just back, not settled yet
+        seen = h.get("seen") or {}
+        now_soc = open_trip.get("end_soc", seen.get("soc"))
+        used = (open_trip["from_soc"] - now_soc) if open_trip.get("from_soc") is not None \
+            and now_soc is not None else None
+        r = {"from_t": open_trip["from_t"], "to_t": open_trip["to_t"],
+             "from_km": open_trip["from_km"], "to_km": open_trip["to_km"],
+             "km": round(open_trip["to_km"] - open_trip["from_km"], 2),
+             "used_pct": round(used, 1) if used is not None else None, "open": True}
+        if usable_wh and used is not None:
+            r["wh"] = round(used / 100 * usable_wh)
+        recent.append(r)
+    for trip in reversed(h.get("trips", [])[-(3 - len(recent)):]):
+        r = dict(trip)
+        if usable_wh and r.get("used_pct") is not None:
+            r["wh"] = round(r["used_pct"] / 100 * usable_wh)
+        recent.append(r)
     return {
+        "recent_rides": recent,
         "last_charge": last_charge and {**last_charge, "minutes": round(
             (last_charge["end_t"] - last_charge["start_t"]) / 60)},
         "full_charge_minutes": round(100 / rate * 60) if rate else None,

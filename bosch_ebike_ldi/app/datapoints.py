@@ -135,16 +135,17 @@ ACTIVITY = {
 
 CURATED_READS = [
     0x208E,                                             # keyExchangePending (startup state)
+    0x0089, 0x1818,     # charger and odometer first: a check decides on them (leaving / back)
     *IDENTITY,                                          # what each component is
     *ACTIVITY,                                          # the ride computer
     0x20E2,                                             # update ready for install
     0x1819, 0x186D, 0x189D, 0x18AC, 0x184F,             # hours, motor odometer, statistics
     0x180C, 0x180D, 0x188B,                             # assist mode names and limits
     0x00BC,                                             # charge as the display shows it
-    0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x0091, 0x0094, 0x0095, 0x0096,
+    0x0088, 0x008A, 0x008B, 0x008C, 0x0091, 0x0094, 0x0095, 0x0096,
     0x009C, 0x00A0, 0x00A1, 0x00B0, 0x00B1, 0x00B4, 0x00D2, 0x00D7, 0x00D8,
     0x00D9, 0x00DC, 0x00E2,                             # battery
-    0x1809, 0x1814, 0x1815, 0x1818, 0x182D, 0x1857, 0x185A, 0x185B, 0x185C,
+    0x1809, 0x1814, 0x1815, 0x182D, 0x1857, 0x185A, 0x185B, 0x185C,
     0x185D, 0x1884,                                     # drive unit, live values
     0x2185, 0x2151,                                     # service due, active issue
 ]

@@ -1197,3 +1197,61 @@ def test_tricks_are_added_up_per_activity_for_all_time_totals(harness):
                     and b, "all-time tricks", timeout=60)
     assert bike["tricks_all"]["jumps"] == 7 and bike["tricks_all"]["days"] == 1
     assert bike["tricks_all"]["best_air"]["value"] == 800
+
+
+# ── Rides you can tell apart, and the newest charge ────────────────────────
+
+HOME = (field(1, 0) + field(2, 0) + field(5, 0) + field(10, 87) + field(12, 1234567)
+        + field(22, 0))                                   # live data at home, not charging
+
+
+def test_the_live_charge_is_kept_after_the_link_drops(harness):
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}])
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))      # 87 %, live
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online", "live")
+    wait_for(lambda: (page_state_now().get("bikes", [{}])[0].get("charge_latest") or {})
+             .get("pct") == 87, "live charge on the page")
+    harness.control.Disconnect(BIKE)
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline", "gone")
+    time.sleep(2.5)                                       # the page snapshot refreshes every 2 s
+    bike = page_state_now()["bikes"][0]
+    assert not bike["live"] and bike["charge_latest"]["pct"] == 87
+
+
+def test_back_from_a_ride_the_check_reads_the_ride_before_letting_go(harness):
+    values = {**VALUES, "0x0089": "0800",                   # not charging
+              "0x1818": "08c0d74b",                         # odometer 1240.000 km (+5.4)
+              "0x00bc": "0846",                             # 70 %
+              "0x2241": "0a06" + b"ride01".hex(), "0x2242": "088092b3d806",
+              "0x2245": "08a8ad4b",                         # activity started at 1234.6 km
+              "0x2243": "08880e",                           # 30 min riding
+              "0x2256": "0805"}                             # 5 jumps
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": values,
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(HOME))          # seen at home
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online", "live")
+    harness.control.Disconnect(BIKE)                                         # rides off
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline", "gone")
+    harness.control.Advertise(BIKE, ADVERT, True)                            # back, still on
+    end = window_end(harness, timeout=60)
+    assert end["outcome"] == "replies" and end["reason"] == "ride"
+    ride = wait_for(lambda: (b := page_state_now().get("bikes", [{}])[0]) and b.get("rides")
+                    and b["rides"][0], "the ride on the page")
+    assert abs(ride["km"] - 5.43) < 0.01 and ride["used_pct"] == 17
+    assert ride["activity"]["tricks"]["jumps"] == 5 and ride["activity"]["moving_s"] == 1800
+    assert ride["activity"]["partial"] is False
+
+
+def test_leaving_for_a_ride_the_check_still_lets_go_at_once(harness):
+    values = {**VALUES, "0x0089": "0800", "0x1818": "0887ad4b"}     # same odometer as home
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": values,
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(HOME))
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online", "live")
+    harness.control.Disconnect(BIKE)
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline", "gone")
+    harness.control.Advertise(BIKE, ADVERT, True)
+    end = window_end(harness)
+    assert end["outcome"].startswith("not charging") and end["seconds"] < 10

@@ -45,19 +45,16 @@ to it.
   **Read full details**. Below:
   - battery health, charge cycles, distance and motor hours;
   - **messages from the bike** (Bosch fault codes, with what to do);
-  - **last ride, from the bike**: the bike's own ride computer (distance,
-    moving time, speeds, energy, jumps and other tricks, best air; no map,
-    which needs the phone's GPS), and **all-time tricks** added up by this
-    app from every activity it read (the bike keeps no totals itself). The
-    bike keeps only its current activity, and on the first real bike a new
-    one starts each time the bike powers on, including the wake when you plug
-    it in. So a ride only shows up if the bike is read after the ride and
-    before it powers on again; so far that hasn't happened. The card keeps
-    the last activity that actually moved;
+  - **rides**: the last three, one line each: when, distance and battery
+    used (from the odometer and charge between two sightings of the bike,
+    charged in between or not), plus riding time, top speed, jumps and other
+    tricks and best air when the bike's own ride computer was read after the
+    ride (no map, which needs the phone's GPS). Two rides with no sighting in
+    between show as one. Below: **all-time tricks** added up by this app (the
+    bike keeps no totals itself);
   - **charging & riding**: time to full while charging, the last charge, how
-    long a full charge takes, what was ridden between the last two charges
-    (from the odometer and charge, so it works without the bike's ride
-    computer), your energy per km and what a full battery is good for;
+    long a full charge takes, your energy per km and what a full battery is
+    good for;
   - battery, charging, range per assist mode, motor and software (with
     *update available*);
   - **live bike data**: how to set up Bosch's live feed (below), and to
@@ -95,7 +92,12 @@ Two ways, both read-only:
   - **charging:** it reads everything (under a minute), then lets go;
   - **not charging** (you're about to ride): it lets go at once, so the Flow
     app gets the bike. If the Flow app connects in those few seconds, it may
-    need one retry.
+    need one retry;
+  - **back from a ride** (the odometer moved since it last saw the bike): it
+    first reads the bike's ride computer, about 10 seconds. The bike keeps
+    that ride only until it's switched off, so this is the moment. With live
+    data set up, the same short reading happens once when the bike comes
+    home and stands still (live data pauses for those seconds).
 
   At most one such check every 10 minutes per bike. Turn it off with the
   `mcsp_connect` option; **Read full details** on the page works either way
