@@ -454,7 +454,7 @@ function statsCard(b) {
 }
 function rideCard(b) {
   // The last activity on the bike's ride computer that actually moved (the
-  // bike resets its activity at midnight by default); null until one is seen.
+  // bike starts a new activity at each power-on); null until one is seen.
   const r = b.ride || {}, m = b.mcsp || {};
   if (!b.ride) return null;
   const odo = r.end_odometer_m ?? m.odometer_m;
@@ -483,7 +483,7 @@ function trickText(t) {
   return [["jump", n(1)], ["wheelie", n(2)], ["manual", n(3)], ["stoppie", n(13)]]
     .filter(([, c]) => c).map(([w, c]) => c + " " + w + (c === 1 ? "" : "s")).join(" · ");
 }
-// All-time tricks: added up by this app, one entry per day it read the bike.
+// All-time tricks: added up by this app, one entry per activity it read.
 function allTimeTricks(b) {
   const a = b.tricks_all;
   if (!a) return null;
@@ -492,7 +492,7 @@ function allTimeTricks(b) {
     (a.best_air.t ? " (" + day(a.best_air.t) + ")" : "") : null;
   return $("div", {class: "hint", style: "margin-top:12px"},
     $("b", {}, "All time: "), [counts, best].filter(Boolean).join(" · ") || "no tricks yet",
-    " (counted over " + a.days + " day" + (a.days === 1 ? "" : "s") + " with tricks)");
+    " (counted over " + a.days + " ride" + (a.days === 1 ? "" : "s") + " with tricks)");
 }
 function rowsEl(list) {
   return $("div", {class: "rows"}, list.map(([l, r]) => [$("div", {class: "l"}, l), $("div", {class: "r"}, r)]));

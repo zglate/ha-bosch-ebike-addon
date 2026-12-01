@@ -961,9 +961,9 @@ def page_bike():
 
 
 def test_an_empty_activity_from_a_wake_on_the_charger_isnt_shown_as_the_last_ride(harness):
-    """A fresh activity (after the bike's automatic reset, e.g. at midnight,
-    stamped at the next wake): start odometer = current odometer, no moving
-    time. The page's 'Last ride, from the bike' must not show that."""
+    """A fresh activity (the real bike starts one at each power-on, also the
+    wake at plug-in): start odometer = current odometer, no moving time. The
+    page's 'Last ride, from the bike' must not show that."""
     values = {**VALUES, "0x0089": "0801", "0x1818": "08b1e407",       # odometer 127537 m
               "0x2242": "08a0b6d1e106", "0x2245": "08b1e407"}        # activity starts here
     harness.control.EnableMcsp(BIKE, json.dumps({"values": values,

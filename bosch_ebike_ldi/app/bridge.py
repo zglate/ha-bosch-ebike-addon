@@ -1783,11 +1783,12 @@ class EbikeBridge:
             self._save_state()
 
     def _ride_for_page(self, addr: str, mcsp_values: dict) -> dict | None:
-        """The bike's ride computer holds only its current activity, which it
-        resets by its automatic-reset setting (0x2250; "midnight" on the first
-        real bike) and stamps at the next wake, so a reading the morning after
-        a ride is empty. Keep the last activity that actually moved; None
-        until one is seen."""
+        """The bike's ride computer holds only its current activity. On the
+        first real bike a new activity (new id, start time = now) begins at
+        each power-on, including charger wakes, although its automatic-reset
+        setting (0x2250) says "midnight"; it persisted only while the bike
+        stayed on. So readings at plug-in see a fresh, empty one. Keep the
+        last activity that actually moved; None until one is seen."""
         ride = mcsp_values.get("ride") or {}
         odo, start = mcsp_values.get("odometer_m"), ride.get("start_odometer_m")
         moved = (ride.get("moving_seconds") or 0) > 0 or (

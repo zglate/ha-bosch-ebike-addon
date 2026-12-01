@@ -2,12 +2,12 @@
 
 ## 0.9.7 – all-time tricks, a leaner ride card
 
-- **All-time tricks:** the bike only counts tricks per day (until its
-  automatic reset) and keeps no totals, so the add-on now records each day's
-  trick stats it reads (by the bike's activity id) and adds them up: lifetime
-  jumps, wheelies, manuals and stoppies, plus your biggest air with its date.
-  Shown in one line under the last ride. A day only counts if the bike is
-  read before its reset, e.g. when you plug in that evening. Units as the bike
+- **All-time tricks:** the bike only counts tricks per activity and keeps no
+  totals, so the add-on now records each activity's trick stats it reads (by
+  the bike's activity id) and adds them up: lifetime jumps, wheelies, manuals
+  and stoppies, plus your biggest air with its date. Shown in one line under
+  the last ride. An activity only counts if the bike is read before it powers
+  on again (see the correction below). Units as the bike
   sends them: air time is shown assuming milliseconds (to be confirmed on a
   real ride).
 - **Leaner "Last ride, from the bike":** started, distance and moving time,
@@ -15,10 +15,11 @@
   rate, calories, assist-mode split, brake events and the Strava note are no
   longer shown (still in the debug capture).
 
-- Correction to 0.9.1: the bike doesn't start a new activity on every wake.
-  It resets it by its automatic-reset setting (the first real bike reports
-  "midnight"), so a ride's jumps and other tricks can be read later the same
-  day, for example at plug-in. Docs and comments updated.
+- On the bike's activities: an earlier note here said the bike resets its
+  activity at midnight (its automatic-reset setting reads "midnight"). The
+  captures say otherwise: a new activity (new id) starts at each power-on,
+  including charger wakes, as 0.9.1 described; it persisted only while the
+  bike stayed on. Docs and comments corrected.
 - Checked against Home Assistant 2026.12's reduced app capabilities: the
   full test suite passes with NET_RAW, MKNOD, AUDIT_WRITE and SETFCAP dropped
   (the add-on uses BlueZ over D-Bus only; no ingress headers, no multicast, no

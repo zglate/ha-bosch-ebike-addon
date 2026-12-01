@@ -48,11 +48,12 @@ to it.
   - **last ride, from the bike**: the bike's own ride computer (distance,
     moving time, speeds, energy, jumps and other tricks, best air; no map,
     which needs the phone's GPS), and **all-time tricks** added up by this
-    app from every day it read (the bike keeps no totals itself). The bike keeps only its current activity
-    and resets it automatically, by default at midnight (other choices: 2 or
-    4 hours without movement, or 7 days). So a ride shows up when the bike is
-    read later the same day, for example when you plug it in after riding;
-    the card keeps the last activity that actually moved;
+    app from every activity it read (the bike keeps no totals itself). The
+    bike keeps only its current activity, and on the first real bike a new
+    one starts each time the bike powers on, including the wake when you plug
+    it in. So a ride only shows up if the bike is read after the ride and
+    before it powers on again; so far that hasn't happened. The card keeps
+    the last activity that actually moved;
   - **charging & riding**: time to full while charging, the last charge, how
     long a full charge takes, what was ridden between the last two charges
     (from the odometer and charge, so it works without the bike's ride
