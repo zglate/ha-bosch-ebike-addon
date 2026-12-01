@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.9 – the charge ring always shows the charge
+
+- The ring shows the last known charge instead of "—  unknown": **grey**
+  with its age ("100 % · 18 h ago") while the bike isn't connected, and in
+  colour by level while it's live (red up to 20 %, amber up to 50 %, green
+  above). The Battery card shows the same value with its age or date.
+
 ## 0.9.8 – rides you can tell apart, and the charge that's actually current
 
 - **Rides:** each stretch the odometer moved between two sightings of the

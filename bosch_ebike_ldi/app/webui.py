@@ -318,7 +318,7 @@ function icon(name) {
   const p = document.createElementNS(NS, "path"); p.setAttribute("d", ICONS[name]); s.append(p);
   return s;
 }
-function ring(pct, sub, size) {
+function ring(pct, sub, size, tone) {
   const r = 44, c = 2 * Math.PI * r, v = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 100 100");
   for (const [cls, off] of [["track", 0], ["fill", c * (1 - v / 100)]]) {
@@ -327,6 +327,7 @@ function ring(pct, sub, size) {
     ci.setAttribute("fill", "none"); ci.setAttribute("stroke-width", 8); ci.setAttribute("class", cls);
     ci.setAttribute("stroke-linecap", "round");
     if (cls === "fill") { ci.setAttribute("stroke-dasharray", c); ci.setAttribute("stroke-dashoffset", off);
+      if (tone) ci.setAttribute("style", "stroke:var(--" + tone + ")");
       if (pct == null) ci.setAttribute("stroke-opacity", 0); }
     s.append(ci);
   }
@@ -373,9 +374,16 @@ const valueTime = b => (b.charge_latest || {}).at || b.mcsp.last_seen
   || (b.last_good && b.last_good.at) || null;
 const recent = b => !current(b) && valueTime(b)
   && (Date.now() - Date.parse(valueTime(b))) / 1000 < RECENT_SEC;
-const ringPct = b => current(b) || recent(b) ? charge(b) : null;
+// The ring always shows the last known charge: in colour (red / amber /
+// green by level) while the bike is connected, grey with its age otherwise.
+const ringPct = b => charge(b);
 const ringSub = b => current(b) ? (charging(b) ? "charging" : null)
-  : recent(b) && charge(b) != null ? ago(valueTime(b)) : "unknown";
+  : charge(b) != null && valueTime(b) ? ago(valueTime(b)) : "unknown";
+const ringTone = b => {
+  const p = charge(b);
+  if (!current(b) || p == null) return "faint";
+  return p <= 20 ? "bad" : p <= 50 ? "warn" : "good";
+};
 const hasDetails = b => b.mcsp.battery_health != null || b.mcsp.charge_cycles != null;
 
 function status(b) {
@@ -523,7 +531,7 @@ function bikePage(b) {
     (remoteList[0].at ? " (" + ago(remoteList[0].at) + ")" : "");
 
   const hero = $("div", {class: "card pad hero"},
-    ring(ringPct(b), ringSub(b)),
+    ring(ringPct(b), ringSub(b), null, ringTone(b)),
     $("div", {},
       $("h2", {class: "name"}, b.name),
       $("div", {class: "model"}, [b.model, b.battery].filter(Boolean).join(" · ") || "Bosch smart system"),
@@ -579,8 +587,7 @@ function bikePage(b) {
     statsCard(b),
     section("battery", "Battery", details || p != null ? rows([
       ["Charge", p == null ? null : current(b) ? Math.round(p) + "%"
-        : recent(b) ? Math.round(p) + "% · " + ago(readAt)
-        : "Unknown" + (seenDay ? " · was " + Math.round(p) + "% on " + seenDay : "")],
+        : Math.round(p) + "%" + (readAt ? " · " + (recent(b) ? ago(readAt) : "on " + seenDay) : "")],
       ["Energy left", fmt(m.remaining_energy) && fmt(m.remaining_energy) + " Wh"],
       ["Usable energy when full", fmt(m.system_usable_energy) && fmt(m.system_usable_energy) + " Wh"],
       ["Capacity", fmt(m.battery_capacity, 1) && fmt(m.battery_capacity, 1) + " Ah"],
@@ -766,7 +773,7 @@ function overview() {
   return [$("div", {class: "grid"}, S.bikes.map(b => {
     const [cls, text] = status(b), m = b.mcsp;
     return $("div", {class: "card pad bike", onclick: () => go(b.address)},
-      ring(ringPct(b), ringSub(b)),
+      ring(ringPct(b), ringSub(b), null, ringTone(b)),
       $("div", {},
         $("div", {style: "font-weight:650;font-size:17px"}, b.name),
         $("div", {class: "pill " + cls, style: "margin-top:6px"}, $("span", {class: "d"}), text),

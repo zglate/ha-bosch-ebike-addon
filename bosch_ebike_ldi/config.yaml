@@ -1,5 +1,5 @@
 name: Bosch eBike
-version: "0.9.8"
+version: "0.9.9"
 slug: bosch_ebike_ldi
 description: >-
   Early version. Battery health, charging, rides, range, messages and live
