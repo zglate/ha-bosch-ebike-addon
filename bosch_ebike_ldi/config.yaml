@@ -1,5 +1,5 @@
 name: Bosch eBike
-version: "0.9.9"
+version: "0.10.0"
 slug: bosch_ebike_ldi
 description: >-
   Early version. Battery health, charging, rides, range, messages and live
@@ -36,6 +36,7 @@ options:
   mcsp_sweep: true
   sounds: false
   tune: ""
+  bike_files: false
   gatt_listen: true
   raw_entities: false
   capture: true
@@ -63,6 +64,7 @@ schema:
   mcsp_sweep: bool
   sounds: bool
   tune: str?
+  bike_files: bool
   gatt_listen: bool
   raw_entities: bool
   capture: bool

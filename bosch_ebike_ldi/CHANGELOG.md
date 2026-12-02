@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.0 – files from the bike (experimental, off by default)
+
+- New option **bike_files** (off by default). With it on, a **Files on the
+  bike** card fetches the bike's statistic and collected-data-set files, the
+  ones the Flow app uploads to Bosch, using Bosch's bulk transfer (LBT): it
+  asks for each type's list, then each file; the bike pushes them on MCSP
+  channels 2-5 and the add-on accepts and saves them raw under
+  `bike_files/` in the run's debug capture. Contents unknown so far; this is
+  for examining them.
+- The frame guard allows, only with the option: the two upload requests
+  (statistic or data-set type, plain file names) and, on the transfer
+  channels, ACCEPT at offset 0 and INTERRUPT. Pull requests from the bike
+  (firmware, configuration) are refused. Larger transfer messages are
+  reassembled (up to 4 MB).
+- The bike may treat a fetched file as delivered, so Bosch might not get it.
+
 ## 0.9.9 – the charge ring always shows the charge
 
 - The ring shows the last known charge instead of "—  unknown": **grey**

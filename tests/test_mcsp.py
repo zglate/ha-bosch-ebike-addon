@@ -260,3 +260,60 @@ def test_sounds_open_no_other_call():
             mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1, body), sounds=True)
     with pytest.raises(mcsp.UnsafeFrame):                       # a write, not a call
         mcsp.check_outgoing(1, mcsp.request(mcsp.WRITE, mcsp.PLAY_SOUND, 1, body), sounds=True)
+
+
+# ── Files from the bike (LBT), only with the bike_files option ──────────────
+
+def test_upload_requests_are_refused_unless_files_are_switched_on():
+    listing = mcsp.request(mcsp.RPC, mcsp.UPLOAD_METADATA, 1, mcsp.metadata_body(2))
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, listing)
+    mcsp.check_outgoing(1, listing, files=True)
+    one = mcsp.request(mcsp.RPC, mcsp.UPLOAD_RESOURCE, 1, mcsp.resource_body(2, "stat_01.bin"))
+    mcsp.check_outgoing(1, one, files=True)
+
+
+@pytest.mark.parametrize("body", [mcsp.metadata_body(1), mcsp.metadata_body(4),    # dev log, TDP
+                                  mcsp.metadata_body(2) + b"\x10\x02"])           # other destination
+def test_only_statistic_and_data_set_lists_are_asked_for(body):
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.UPLOAD_METADATA, 1, body), files=True)
+
+
+@pytest.mark.parametrize("name", ["", "../etc/passwd\n", "x" * 200])
+def test_odd_file_names_are_refused(name):
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.UPLOAD_RESOURCE, 1,
+                                            mcsp.resource_body(2, name)), files=True)
+
+
+def test_on_transfer_channels_only_accept_and_interrupt_are_sent():
+    for ch in (2, 3, 4, 5):
+        mcsp.check_outgoing(ch, mcsp.lbt_accept(), files=True)
+        mcsp.check_outgoing(ch, mcsp.lbt_interrupt(3), files=True)
+    for bad in (bytes([0, 1, 0x42, 0x02, 0, 0, 0, 1, 1]) + b"x",       # a PUSH (us sending data)
+                bytes([3]) + b"data", bytes([2, 0, 0, 0, 9])):            # payload, accept at 9
+        with pytest.raises(mcsp.UnsafeFrame):
+            mcsp.check_outgoing(2, bad, files=True)
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(2, mcsp.lbt_accept())                      # option off
+
+
+def test_lbt_messages_and_the_file_list_are_decoded():
+    push = bytes([0, 1, 0x42, 0x07, 0, 0, 0x10, 0, 7]) + b"stat_01"
+    assert mcsp.parse_lbt(push) == {"type": "push", "version": 1, "dp": 0x4207,
+                                    "size": 4096, "id": "stat_01"}
+    assert mcsp.parse_lbt(bytes([4, 0, 0, 0x10, 0])) == {"type": "completed", "size": 4096}
+    entry = b"\x0a" + bytes([9]) + b"\x0a\x07stat_01" + b"\x10\x80\x20"
+    listing = b"\x0a" + bytes([len(entry)]) + entry
+    assert mcsp.resource_list(listing) == [("stat_01", 4096)]
+    assert mcsp.upload_return(b"") == "ACCEPTED" and mcsp.upload_return(b"\x08\x05") == "NO_CONTENT"
+
+
+def test_large_transfer_messages_are_reassembled():
+    d = mcsp.Deframer()
+    payload = bytes([3]) + bytes(40_000)
+    out = []
+    for f in mcsp.frame(2, payload, 244):
+        out += d.feed(f)
+    assert out == [(2, payload)] and d.dropped_messages == 0

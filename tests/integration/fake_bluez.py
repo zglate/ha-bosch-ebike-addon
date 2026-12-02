@@ -199,6 +199,9 @@ class FakeMcspBike:
     def __init__(self, rx, config):
         self.rx = rx
         self.values = {int(k, 16): bytes.fromhex(v) for k, v in config.get("values", {}).items()}
+        # Files the bike offers over LBT: {"2": {"name": "<hex>"}} (2 = statistic).
+        self.files = config.get("files")
+        self.lbt_pending = {}
         # Calls (RPC) the fake answers: {"0x2220": {"<argument hex>": "<reply hex>"}}.
         self.calls = {(int(dp, 16), arg): bytes.fromhex(reply)
                       for dp, answers in config.get("calls", {}).items()
@@ -257,6 +260,9 @@ class FakeMcspBike:
         if channel == 0:
             log["commands"].append(payload.hex())
             return
+        if channel >= 2:
+            self._on_lbt(channel, payload)
+            return
         src, dst = int.from_bytes(payload[:2], "big"), int.from_bytes(payload[2:4], "big")
         op, seq = payload[4] >> 4, payload[4] & 0x0F
         log["messages"].append({"src": src, "dst": dst, "op": op, "seq": seq,
@@ -286,6 +292,8 @@ class FakeMcspBike:
             else:
                 self.send(1, dp.to_bytes(2, "big") + src.to_bytes(2, "big")
                           + bytes([0x10 | seq, 2]))
+        elif op == 4 and dp in (0x22C2, 0x22C3) and self.files is not None:   # upload RPCs
+            self._upload(dp, payload[5:], reply_to, seq)
         elif op == 4:                                                 # RPC
             answer = self.calls.get((dp, payload[5:].hex()))
             if answer is not None:
@@ -300,6 +308,41 @@ class FakeMcspBike:
 
     def notify(self, dp, body):
         self.send(1, (dp | 0x8000).to_bytes(2, "big") + body)
+
+    # ── Large Binary Transport: the bike pushes files after an upload RPC ────
+    def _upload(self, dp, body, reply_to, seq):
+        """Answer ACCEPTED, then push the list (0x4204) or the file (0x4207)."""
+        fields = _pb_fields(body)
+        kind = fields.get(1, 0)
+        files = self.files.get(str(kind), {})
+        self.send(1, dp.to_bytes(2, "big") + reply_to + bytes([0x50 | seq]))     # ACCEPTED
+        if dp == 0x22C2:
+            entries = b""
+            for name, hexdata in files.items():
+                n = name.encode()
+                rn = b"\x0a" + bytes([len(n)]) + n
+                e = b"\x0a" + bytes([len(rn)]) + rn + b"\x10" + _pb_varint(len(bytes.fromhex(hexdata)))
+                entries += b"\x0a" + bytes([len(e)]) + e
+            self._push(2, 0x4204, "metadata", entries)
+        else:
+            name = _pb_fields(fields.get(2, b"")).get(1, b"").decode()
+            if name in files:
+                self._push(3, 0x4207 if kind == 2 else 0x4205, name, bytes.fromhex(files[name]))
+
+    def _push(self, channel, dp, rid, data):
+        LBT_LOG.append({"push": rid, "channel": channel})
+        self.lbt_pending[channel] = data
+        rid = rid.encode()
+        self.send(channel, bytes([0, 1]) + dp.to_bytes(2, "big") + len(data).to_bytes(4, "big")
+                  + bytes([len(rid)]) + rid)
+
+    def _on_lbt(self, channel, payload):
+        LBT_LOG.append({"from_app": payload.hex(), "channel": channel})
+        data = self.lbt_pending.pop(channel, None)
+        if payload[:1] == b"\x02" and data is not None:
+            for i in range(0, len(data), 1000):
+                self.send(channel, b"\x03" + data[i:i + 1000])
+            self.send(channel, b"\x04" + len(data).to_bytes(4, "big"))
 
 
 class Root(dbus.service.Object):
@@ -594,7 +637,45 @@ STATE = {"advertisements": [], "unregistrations": 0, "removed_devices": [],
          "default_agent": None, "agent_capability": None,
          "agent_registrations": 0, "gatt_writes": [], "connect_calls": [],
          "pair_calls": [], "pair_bondable": [], "fail_pair": [], "proximity_filter": False, "links": [], "advert_times": [], "gatt_app": {},"disconnect_calls": [], "discovery": []}
-MCSP_LOG = {"commands": [], "messages": []}
+MCSP_LOG = {"commands": [], "messages": [], "lbt": []}
+LBT_LOG = MCSP_LOG["lbt"]
+
+
+def _pb_varint(n):
+    out = b""
+    while True:
+        b, n = n & 0x7F, n >> 7
+        out += bytes([b | (0x80 if n else 0)])
+        if not n:
+            return out
+
+
+def _pb_fields(body):
+    """Top-level protobuf fields of a small message: {number: int or bytes}."""
+    out, i = {}, 0
+    while i < len(body):
+        key, shift = 0, 0
+        while True:
+            b = body[i]
+            i += 1
+            key |= (b & 0x7F) << shift
+            shift += 7
+            if not b & 0x80:
+                break
+        number, wire = key >> 3, key & 7
+        val, shift = 0, 0
+        while True:
+            b = body[i]
+            i += 1
+            val |= (b & 0x7F) << shift
+            shift += 7
+            if not b & 0x80:
+                break
+        if wire == 2:
+            out[number], i = body[i:i + val], i + val
+        else:
+            out[number] = val
+    return out
 
 if __name__ == "__main__":
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)

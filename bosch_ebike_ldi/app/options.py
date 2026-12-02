@@ -36,6 +36,8 @@ DEFAULTS = {
     # can send, off unless switched on. tune = "NOTE:LENGTH ...", e.g. "C6:200".
     "sounds": False,
     "tune": "",
+    # Files from the bike (statistic / collected data set), off unless switched on.
+    "bike_files": False,
     # What the add-on tells the bike about itself (the Flow app's component
     # list). Empty serial = "HA-" + the end of the Pi's Bluetooth address.
     "accessory_manufacturer": "Home Assistant",
@@ -46,7 +48,7 @@ DEFAULTS = {
 }
 EXPLORER_OPTIONS = ("mcsp", "mcsp_connect", "mcsp_sweep", "gatt_listen",
                     "raw_entities", "capture", "open_pairing_on_start", "firmware_check",
-                    "notify_full", "sounds")
+                    "notify_full", "sounds", "bike_files")
 
 
 class ConfigError(ValueError):

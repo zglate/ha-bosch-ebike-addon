@@ -136,6 +136,10 @@ class Hooks:
     def on_silent(self) -> None: ...
     def sounds_allowed(self) -> bool: return False      # the `sounds` option
     def on_sound(self, result: dict) -> None: ...
+    def files_allowed(self) -> bool: return False       # the `bike_files` option
+    def on_file_call(self, dp: int, result: str) -> None: ...
+    def on_bike_file(self, dp: int, name: str, data: bytes) -> None: ...
+    def on_file_failed(self, dp: int, name: str, reason: str) -> None: ...
 
 
 class BikeExplorer:
@@ -290,6 +294,7 @@ class McspSession:
         self._queue: deque = deque()
         self._queued: set = set()         # (op, datapoint, body) waiting or in flight
         self._sound_labels: dict = {}     # play-sound body -> what it was (for the log)
+        self._lbt: dict = {}              # LBT channel -> transfer in progress
         self._pending: dict = {}          # (datapoint, seq) -> request dict
         self._outstanding: dict = {}      # phase -> requests not yet finished
         self._timers: set = set()
@@ -501,7 +506,8 @@ class McspSession:
         if self.silent:
             return
         entry = self._table.get(dp)
-        allowed_call = op == mcsp.RPC and (dp in mcsp.SAFE_CALLS or dp == mcsp.PLAY_SOUND)
+        allowed_call = op == mcsp.RPC and (dp in mcsp.SAFE_CALLS or dp == mcsp.PLAY_SOUND
+                                           or dp in mcsp.FILE_CALLS)
         if not allowed_call and (entry is None or not entry.readable):
             self.status["skipped_not_readable"] += 1
             self._capture.event("request_skipped", bike=self.address, id=f"0x{dp:04X}",
@@ -549,8 +555,9 @@ class McspSession:
 
     def _send_frames(self, channel: int, payload: bytes) -> None:
         try:
-            mcsp.check_outgoing(channel, payload,          # read-only, always (sounds:
-                                sounds=bool(self._call_hook("sounds_allowed", default=False)))
+            mcsp.check_outgoing(channel, payload,          # read-only, always (options:
+                                sounds=bool(self._call_hook("sounds_allowed", default=False)),
+                                files=bool(self._call_hook("files_allowed", default=False)))
         except mcsp.UnsafeFrame as exc:
             self.status["tx_blocked"] += 1
             self._capture.event("tx_blocked", bike=self.address, channel=channel,
@@ -582,6 +589,10 @@ class McspSession:
         if item is None:
             return
         self.status["timeouts"] += 1
+        if item["op"] == mcsp.RPC and item["dp"] in mcsp.FILE_CALLS:
+            self._capture.event("file_call", bike=self.address, id=f"0x{item['dp']:04X}",
+                                request=item.get("body", b"").hex(), result="timeout")
+            self._call_hook("on_file_call", item["dp"], "timeout")
         if item["op"] == mcsp.RPC and item["dp"] == mcsp.PLAY_SOUND:
             result = {"sound": self._sound_labels.pop(item.get("body", b""), ""),
                       "status": "timeout", "reply": "", "latency_ms": None}
@@ -635,6 +646,8 @@ class McspSession:
                 self._on_command(payload)
             elif channel == mcsp.MESSAGEBUS_CHANNEL:
                 self._on_message(payload)
+            elif channel in mcsp.LBT_CHANNELS:
+                self._on_lbt(channel, payload)
             else:
                 self._capture.event("rx_channel", bike=self.address, channel=channel,
                                     payload=payload)
@@ -733,9 +746,80 @@ class McspSession:
         self._enqueue(mcsp.RPC, mcsp.PLAY_SOUND, READ_SOURCE, "sound", body=body, front=True)
         return True
 
+    # ── Files from the bike (LBT; option `bike_files`) ─────────────────────────
+    def request_files(self, resource_type: int, name: str | None = None) -> bool:
+        """Ask the bike to push its file list (name None) or one file."""
+        if self.silent or not self._call_hook("files_allowed", default=False):
+            return False
+        if name is None:
+            self._enqueue(mcsp.RPC, mcsp.UPLOAD_METADATA, READ_SOURCE, "files",
+                          body=mcsp.metadata_body(resource_type), front=True)
+        else:
+            self._enqueue(mcsp.RPC, mcsp.UPLOAD_RESOURCE, READ_SOURCE, "files",
+                          body=mcsp.resource_body(resource_type, name), front=True)
+        return True
+
+    def _on_lbt(self, channel: int, payload: bytes) -> None:
+        """A transfer from the bike: PUSH (accept it), PAYLOAD, COMPLETED."""
+        try:
+            m = mcsp.parse_lbt(payload)
+        except ValueError as exc:
+            self._capture.event("lbt_malformed", bike=self.address, channel=channel,
+                                payload=payload[:64], error=str(exc))
+            return
+        t = self._lbt.get(channel)
+        kind = m["type"]
+        if kind != "payload":
+            self._capture.event("lbt", bike=self.address, channel=channel,
+                                **{k: v for k, v in m.items() if k != "data"})
+        if kind == "push":
+            if not self._call_hook("files_allowed", default=False):
+                self._send_frames(channel, mcsp.lbt_interrupt(3))   # unknown resource
+                return
+            if t is not None:
+                self._send_frames(channel, mcsp.lbt_interrupt(4))   # one at a time
+                return
+            self._lbt[channel] = {"dp": m["dp"], "id": m["id"], "size": m["size"],
+                                  "data": bytearray()}
+            log.info("[%s] Bike sends file %r (%d bytes, to 0x%04X) on channel %d",
+                     self.address, m["id"], m["size"], m["dp"], channel)
+            self._send_frames(channel, mcsp.lbt_accept())
+        elif kind == "payload" and t is not None:
+            t["data"] += m["data"]
+            if len(t["data"]) > t["size"]:
+                self._lbt.pop(channel, None)
+                self._send_frames(channel, mcsp.lbt_interrupt(5))   # size mismatch
+                self._call_hook("on_file_failed", t["dp"], t["id"], "more data than announced")
+        elif kind == "completed" and t is not None:
+            self._lbt.pop(channel, None)
+            if len(t["data"]) == m["size"] == t["size"]:
+                log.info("[%s] Received file %r (%d bytes)", self.address, t["id"], t["size"])
+                self._call_hook("on_bike_file", t["dp"], t["id"], bytes(t["data"]))
+            else:
+                self._call_hook("on_file_failed", t["dp"], t["id"],
+                                f"size mismatch: got {len(t['data'])} of {t['size']}")
+        elif kind == "interrupt":
+            self._lbt.pop(channel, None)
+            log.info("[%s] Bike interrupted a transfer: %s", self.address, m["reason"])
+            if t is not None:
+                self._call_hook("on_file_failed", t["dp"], t["id"], m["reason"])
+        elif kind == "pull":
+            # The bike wants to read from us (firmware, configuration): not offered.
+            self._send_frames(channel, mcsp.lbt_interrupt(3))
+
     def _on_call_result(self, item: dict, msg: mcsp.Message, latency: int) -> None:
-        """The answer to one of our two calls: a remote's battery, or a sound."""
+        """The answer to one of our calls: a remote's battery, a sound, files."""
         body = item.get("body", b"")
+        if item["dp"] in mcsp.FILE_CALLS:
+            result = mcsp.upload_return(msg.body) if msg.status == 0 else \
+                mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
+            self._capture.event("file_call", bike=self.address, id=f"0x{item['dp']:04X}",
+                                request=body.hex(), result=result, reply=msg.body.hex(),
+                                latency_ms=latency)
+            log.info("[%s] %s: %s", self.address, "List files" if item["dp"] ==
+                     mcsp.UPLOAD_METADATA else "Send file", result)
+            self._call_hook("on_file_call", item["dp"], result)
+            return
         if item["dp"] == mcsp.PLAY_SOUND:
             status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
             result = {"sound": self._sound_labels.pop(body, ""), "status": status_name,

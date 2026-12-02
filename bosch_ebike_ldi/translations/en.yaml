@@ -54,6 +54,13 @@ configuration:
       Notes as NOTE:LENGTH separated by spaces, e.g. "C6:200 E6:200 G6:400".
       Notes like C6, F#5 or Bb6, a frequency in Hz, or R for a rest. Up to 32
       notes; the length unit is the bike's (most likely milliseconds).
+  bike_files:
+    name: Files from the bike (experimental)
+    description: >-
+      Off by default. When on, the app's page can fetch the bike's statistic
+      and data-set files (the ones the Flow app uploads to Bosch) and save
+      them in the debug capture. The bike may treat a fetched file as
+      delivered, so Bosch might not receive it.
   mcsp_sweep:
     name: Datapoint sweep
     description: Read every readable datapoint once per drive-unit firmware.

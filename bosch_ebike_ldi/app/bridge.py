@@ -174,6 +174,18 @@ class _BikeHooks(Hooks):
     def on_sound(self, result):
         self._bridge._on_sound(self._addr, result)
 
+    def files_allowed(self):
+        return bool(self._bridge._cfg.get("bike_files"))
+
+    def on_file_call(self, dp, result):
+        self._bridge._files_call(self._addr, dp, result)
+
+    def on_bike_file(self, dp, name, data):
+        self._bridge._files_received(self._addr, dp, name, data)
+
+    def on_file_failed(self, dp, name, reason):
+        self._bridge._files_failed(self._addr, dp, name, reason)
+
 
 # ── Pairing agent ─────────────────────────────────────────────────────────────
 
@@ -1290,7 +1302,8 @@ class EbikeBridge:
         if not self._auto_sweep:
             return False
         w = self._window
-        if w is not None and w["addr"] == addr and w["reason"] in ("peek", "ride"):
+        if w is not None and w["addr"] == addr and w["reason"] in ("peek", "ride", "files",
+                                                                    "sound test"):
             return False                     # a short check never holds the bike for a sweep
         memory = self._explorer_state.get(addr, {})
         if memory.get("swept_firmware") != (firmware or "unknown"):
@@ -1970,6 +1983,8 @@ class EbikeBridge:
                     "rides": self._rides_for_page(addr, summ.get("recent_rides") or []),
                     "health_first": memory.get("health_first"),
                     "sound_tests": memory.get("sound_tests") or [],
+                    "bike_files": memory.get("bike_files") or [],
+                    "files_busy": bool(((w or {}).get("files") or {}).get("busy")),
                     "sound_pending": (w or {}).get("sound"),
                     "firmware": fw,
                 })
@@ -1982,6 +1997,7 @@ class EbikeBridge:
                            for a, b in self._nearby.strangers()],
                 "replacing": {old: new for new, old in self._replacing.items()},
                 "sounds": bool(self._cfg.get("sounds")),
+                "files_option": bool(self._cfg.get("bike_files")),
                 "tune": self._tune_summary(),
                 "pairing_open": self._window_open(),
                 "pairing_left": max(0, int(self._pairing_until - time.monotonic())),
@@ -2013,6 +2029,8 @@ class EbikeBridge:
                 self.start_pairing()
             elif action == "remove" and addr in self._known_bikes:
                 self.forget_bike(addr)
+            elif action == "get_files" and addr in self._known_bikes:
+                self._get_files(addr)
             elif action == "test_sound" and addr in self._known_bikes:
                 self._test_sound(addr, str(params.get("step", "")))
             elif action == "repair" and addr in self._known_bikes:
@@ -2082,6 +2100,117 @@ class EbikeBridge:
             self._nearby.heard(addr, entry["path"], entry["rssi"], entry["pairable"], False)
         self._publish_nearby()
         self._refresh_setup()
+
+    # ── Files from the bike (option `bike_files`, off by default) ────────────
+    # The bike's statistic and collected-data-set files, the ones the Flow app
+    # uploads to Bosch. Asked for with two RPCs; the bike pushes each over LBT
+    # (research/LBT_TRANSFER.md). Saved raw in the run's capture folder.
+    FILE_STEP_SEC = 45                  # wait this long for each list or file push
+
+    def _get_files(self, addr: str) -> None:
+        if not self._cfg.get("bike_files"):
+            log.warning("Files: switched off (option 'bike_files')")
+            return
+        w = self._window
+        if w is not None and w["addr"] != addr:
+            log.info("Files: a reading of another bike is running; try again afterwards")
+            return
+        if w is None:
+            self.start_window(addr=addr, reason="files")
+            w = self._window
+        if w is not None:
+            w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
+                          "queue": [], "type": None, "busy": True, "deadline": None}
+            if w.get("outcome") == "replies":
+                self._files_next(w)
+
+    def _files_session(self, addr: str):
+        return getattr((self._bikes.get(addr) or {}).get("explorer"), "mcsp", None)
+
+    def _files_next(self, w: dict) -> None:
+        """Next step: the next file of this type, else the next type's list."""
+        job = w.get("files")
+        session = self._files_session(w["addr"])
+        if not job or session is None:
+            return
+        if job["queue"]:
+            name = job["queue"].pop(0)
+            job["waiting"] = ("file", name)
+            session.request_files(job["type"], name)
+        elif job["types"]:
+            job["type"] = job["types"].pop(0)
+            job["waiting"] = ("list", None)
+            session.request_files(job["type"])
+        else:
+            job["busy"] = False
+            job["waiting"] = None
+            log.info("[%s] Files: done", w["addr"])
+            return
+        job["deadline"] = time.monotonic() + self.FILE_STEP_SEC
+
+    def _files_job(self, addr: str):
+        w = self._window
+        return (w, w.get("files")) if w is not None and w["addr"] == addr else (None, None)
+
+    def _files_call(self, addr: str, dp: int, result: str) -> None:
+        w, job = self._files_job(addr)
+        if job and result != "ACCEPTED":
+            what = "list" if dp == mcsp.UPLOAD_METADATA else "file"
+            self._files_note(addr, {"kind": what, "type": job["type"], "result": result,
+                                    "name": (job.get("waiting") or (None, None))[1]})
+            self._files_next(w)                 # nothing will come: carry on
+
+    def _files_received(self, addr: str, dp: int, name: str, data: bytes) -> None:
+        w, job = self._files_job(addr)
+        if dp == mcsp.RESOURCE_METADATA_DP:
+            try:
+                files = mcsp.resource_list(data)
+            except ValueError as exc:
+                files = []
+                log.warning("[%s] Files: unreadable list: %s", addr, exc)
+            log.info("[%s] Files on the bike (type %s): %s", addr, job and job["type"],
+                     ", ".join(f"{n} ({s} bytes)" for n, s in files) or "none")
+            self._files_note(addr, {"kind": "list", "type": job and job["type"],
+                                    "files": [{"name": n, "size": s} for n, s in files]})
+            if job:
+                job["queue"] = [n for n, _ in files if mcsp._safe_name(n)]
+                self._files_next(w)
+            return
+        path = self._files_save(addr, dp, name, data)
+        self._files_note(addr, {"kind": "file", "dp": f"0x{dp:04X}", "name": name,
+                                "size": len(data), "path": path})
+        if job:
+            self._files_next(w)
+
+    def _files_failed(self, addr: str, dp: int, name: str, reason: str) -> None:
+        w, job = self._files_job(addr)
+        self._files_note(addr, {"kind": "failed", "dp": f"0x{dp:04X}", "name": name,
+                                "result": reason})
+        if job:
+            self._files_next(w)
+
+    def _files_save(self, addr: str, dp: int, name: str, data: bytes) -> str | None:
+        base = Path(self._capture.run_dir) / "bike_files" if self._capture.run_dir else None
+        if base is None:
+            return None
+        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[:100] or "file"
+        kind = mcsp.FILE_DPS.get(dp, f"0x{dp:04X}").replace(" ", "_")
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            target = base / f"{kind}__{safe}"
+            target.write_bytes(data)
+            return str(target)
+        except OSError as exc:
+            log.warning("[%s] Files: couldn't save %r: %s", addr, name, exc)
+            return None
+
+    def _files_note(self, addr: str, entry: dict) -> None:
+        memory = self._explorer_state.setdefault(addr, {})
+        entry["at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        memory["bike_files"] = ([entry] + list(memory.get("bike_files") or []))[:40]
+        self._save_state()
+        self._capture.event("bike_file", bike=addr, **{("what" if k == "kind" else k): v
+                                                       for k, v in entry.items()})
 
     # ── Sounds (option `sounds`, off by default) ─────────────────────────────
     # The only command this add-on can send: RemoteControl.playSound with
@@ -2577,8 +2706,17 @@ class EbikeBridge:
             self._refresh_bike(window["addr"])
         if window["outcome"] == "replies" and window.get("sound"):
             self._window_play_sound(window)
+        job = window.get("files")
+        if window["outcome"] == "replies" and job and job["busy"]:
+            if job.get("deadline") is None:
+                self._files_next(window)                     # start
+            elif time.monotonic() > job["deadline"]:
+                what, name = job.get("waiting") or ("?", None)
+                self._files_note(window["addr"], {"kind": what, "type": job["type"],
+                                                  "name": name, "result": "nothing came"})
+                self._files_next(window)
         if window["outcome"] == "replies" and str(st.get("state", "")).startswith("idle") \
-                and not window.get("sound_waiting"):
+                and not window.get("sound_waiting") and not (job and job["busy"]):
             self._end_window("replies")
             return False
         return True

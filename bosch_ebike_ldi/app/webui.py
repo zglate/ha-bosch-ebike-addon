@@ -29,7 +29,7 @@ PORT = int(os.environ.get("BOSCH_WEBUI_PORT", 8099))           # = ingress_port
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1"}
 RUN_NAME = re.compile(r"^run-\d{8}-\d{6}(-\d+)?$")
 ACTIONS = {"read", "stop", "add", "start_pairing", "remove", "settings", "replace",
-           "test_sound", "repair"}
+           "test_sound", "repair", "get_files"}
 _ZIP_LOCK = threading.Lock()     # one zip at a time: a run can be large
 
 
@@ -680,7 +680,7 @@ function bikePage(b) {
 
   return [S.bikes.length > 1 ? $("button", {class: "ghost", style: "margin:-6px 0 10px -8px",
       onclick: () => go("")}, icon("back"), "All bikes") : null,
-    hero, stats, messages, cols, live, soundBox(b), settings, debugBox()];
+    hero, stats, messages, cols, live, soundBox(b), filesBox(b), settings, debugBox()];
 }
 
 const mmss = s => Math.floor((s || 0) / 60) + ":" + String((s || 0) % 60).padStart(2, "0");
@@ -697,6 +697,29 @@ function pairingModeHelp(b) {
         "the top bar flashes blue.",
     " This app pairs as soon as it hears the bike (up to 3 minutes), then opens pairing for the " +
     "Flow app step under Live bike data."));
+}
+
+// Files from the bike (option `bike_files`): what was listed and fetched.
+function filesBox(b) {
+  if (!S.files_option) return null;
+  const kb = n => n == null ? "" : n < 1024 ? n + " B" : fmt(n / 1024, 1) + " KB";
+  const lines = (b.bike_files || []).slice(0, 12).map(f => $("div", {class: "small"},
+    ago(f.at) + ": " + (f.kind === "list" ? "list (" + (f.type === 2 ? "statistic" : "data sets") +
+      "): " + ((f.files || []).map(x => x.name + " " + kb(x.size)).join(", ") || "empty")
+      : f.kind === "file" ? "got " + f.name + " · " + kb(f.size)
+      : (f.name || f.kind) + " → " + (f.result || "?"))));
+  return $("details", {class: "card more", open: true},
+    $("summary", {}, icon("chip"), "Files on the bike", $("span", {class: "muted small",
+      style: "font-weight:400"}, "· experimental"), $("span", {class: "chev"}, icon("chev"))),
+    $("div", {class: "body"},
+      $("p", {class: "small", style: "margin-top:0"},
+        "Fetches the bike's statistic and data-set files (the ones the Flow app uploads to " +
+        "Bosch) and saves them with the debug capture. Keep the bike switched on near Home " +
+        "Assistant with the Flow app closed. The bike may count a fetched file as delivered."),
+      b.files_busy ? $("div", {class: "pill busy"}, $("span", {class: "d"}), "Fetching…")
+        : $("button", {disabled: busy, onclick: () => act("get_files", {address: b.address})},
+            "Get files from the bike"),
+      lines.length ? $("div", {style: "margin-top:10px"}, lines) : null));
 }
 
 // Sound test (option `sounds`): Bosch's own sound, one test tone (its length

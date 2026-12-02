@@ -102,7 +102,7 @@ class Deframer:
                 break                        # rest arrives in a later notification
             piece, buf = buf[2:2 + length], buf[2 + length:]
             message = self._channels.pop(channel, b"") + piece
-            if len(message) > MAX_MESSAGE:
+            if len(message) > (LBT_MAX_MESSAGE if channel in LBT_CHANNELS else MAX_MESSAGE):
                 self.dropped_messages += 1     # drop oversized message, but count it
                 self.dropped_bytes += len(message)
                 continue
@@ -373,9 +373,136 @@ def is_safe_play_sound(body: bytes) -> bool:
         return False
 
 
-def check_outgoing(channel: int, payload: bytes, sounds: bool = False) -> None:
+# ── Files from the bike (off unless the user enables the `bike_files` option) ─
+# Large Binary Transport (LBT): the bike pushes a file to the app after the app
+# asks with an RPC; the transfer runs on MCSP channels 2-5. See
+# research/LBT_TRANSFER.md. Allowed with the option: the two "please upload"
+# RPCs for statistic / collected-data-set files, and on the LBT channels only
+# ACCEPT (offset 0) and INTERRUPT. Nothing that writes to or deletes on the bike.
+UPLOAD_READINESS = 0x22C1          # READY_FOR_UPLOAD 0 / NOT_READY 1
+UPLOAD_METADATA = 0x22C2           # bike pushes the list of files (to 0x4204)
+UPLOAD_RESOURCE = 0x22C3           # bike pushes one file (to 0x4207 / 0x4205)
+FILE_CALLS = {UPLOAD_METADATA, UPLOAD_RESOURCE}
+RES_COLLECTED_DATA_SET, RES_STATISTIC = 0, 2
+FILE_TYPES = {RES_COLLECTED_DATA_SET, RES_STATISTIC}
+UPLOAD_RETURN = {0: "ACCEPTED", 1: "NOT_READY", 2: "DOES_NOT_EXIST", 3: "ERROR",
+                 4: "ACCESS_DENIED", 5: "NO_CONTENT"}
+LBT_CHANNELS = {2, 3, 4, 5}
+LBT_MAX_MESSAGE = 4 * 1024 * 1024  # one LBT message (a PAYLOAD chunk) may be large
+LBT_PUSH, LBT_PULL, LBT_ACCEPT, LBT_PAYLOAD, LBT_COMPLETED, LBT_INTERRUPT = range(6)
+LBT_FAILURES = {0: "unknown", 1: "unsupported version", 2: "timeout", 3: "unknown resource",
+                4: "duplicate resource", 5: "size mismatch", 6: "out of memory"}
+RESOURCE_METADATA_DP = 0x4204
+FILE_DPS = {0x4205: "collected data set", 0x4207: "statistic"}
+
+
+def metadata_body(resource_type: int) -> bytes:
+    """UploadResourceMetadataParameter {type, destination: MOBILE_APP (0)}."""
+    return b"\x08" + _varint(resource_type) if resource_type else b""
+
+
+def resource_body(resource_type: int, name: str) -> bytes:
+    """UploadResourceParameter {type, name: ResourceName {value}, destination 0}."""
+    raw = name.encode()
+    inner = b"\x0a" + _varint(len(raw)) + raw
+    return (b"\x08" + _varint(resource_type) if resource_type else b"") \
+        + b"\x12" + _varint(len(inner)) + inner
+
+
+def _safe_name(name: str) -> bool:
+    raw = name.encode()
+    return 0 < len(raw) <= 127 and all(32 <= c < 127 for c in raw)
+
+
+def is_safe_file_call(dp: int, body: bytes) -> bool:
+    if dp == UPLOAD_METADATA:
+        return any(body == metadata_body(t) for t in FILE_TYPES)
+    if dp == UPLOAD_RESOURCE:
+        try:
+            fields = _fields(body)
+            name = next(v for n, w, v in fields if n == 2 and w == 2)
+            name = next(v for n, w, v in _fields(name) if n == 1 and w == 2).decode()
+            kind = next((v for n, w, v in fields if n == 1 and w == 0), 0)
+        except (ValueError, StopIteration, UnicodeDecodeError):
+            return False
+        return kind in FILE_TYPES and _safe_name(name) and body == resource_body(kind, name)
+    return False
+
+
+def lbt_accept() -> bytes:
+    return bytes([LBT_ACCEPT]) + (0).to_bytes(4, "big")
+
+
+def lbt_interrupt(code: int) -> bytes:
+    return bytes([LBT_INTERRUPT, code])
+
+
+def is_safe_lbt(payload: bytes) -> bool:
+    """Only ACCEPT at offset 0 and INTERRUPT with a known code."""
+    return payload == lbt_accept() or (
+        len(payload) == 2 and payload[0] == LBT_INTERRUPT and payload[1] in LBT_FAILURES)
+
+
+def parse_lbt(payload: bytes) -> dict:
+    """An LBT message from the bike (big-endian; version 1)."""
+    if not payload:
+        raise ValueError("empty LBT message")
+    kind = payload[0]
+    if kind in (LBT_PUSH, LBT_PULL):
+        if len(payload) < 9:
+            raise ValueError("short LBT header")
+        n = payload[8]
+        return {"type": "push" if kind == LBT_PUSH else "pull", "version": payload[1],
+                "dp": int.from_bytes(payload[2:4], "big"),
+                ("size" if kind == LBT_PUSH else "offset"): int.from_bytes(payload[4:8], "big"),
+                "id": payload[9:9 + n].decode(errors="replace")}
+    if kind == LBT_ACCEPT and len(payload) >= 5:
+        return {"type": "accept", "offset": int.from_bytes(payload[1:5], "big")}
+    if kind == LBT_PAYLOAD:
+        return {"type": "payload", "data": payload[1:]}
+    if kind == LBT_COMPLETED and len(payload) >= 5:
+        return {"type": "completed", "size": int.from_bytes(payload[1:5], "big")}
+    if kind == LBT_INTERRUPT and len(payload) >= 2:
+        return {"type": "interrupt", "code": payload[1],
+                "reason": LBT_FAILURES.get(payload[1], str(payload[1]))}
+    raise ValueError(f"unknown LBT message {payload[:1].hex()}")
+
+
+def resource_list(body: bytes) -> list[tuple[str, int]]:
+    """ResourceMetadataList -> [(name, size)]."""
+    out = []
+    for n, w, entry in _fields(body):
+        if n != 1 or w != 2:
+            continue
+        name, size = "", 0
+        for fn, fw, fv in _fields(entry):
+            if fn == 1 and fw == 2:
+                name = next((v.decode(errors="replace") for k, kw, v in _fields(fv)
+                             if k == 1 and kw == 2), "")
+            elif fn == 2 and fw == 0:
+                size = fv
+        out.append((name, size))
+    return out
+
+
+def upload_return(body: bytes) -> str:
+    """UploadRequestReturnEnumMessage {value} -> name (empty = ACCEPTED)."""
+    try:
+        value = next((v for n, w, v in _fields(body) if n == 1 and w == 0), 0)
+    except ValueError:
+        return "unreadable"
+    return UPLOAD_RETURN.get(value, str(value))
+
+
+def check_outgoing(channel: int, payload: bytes, sounds: bool = False,
+                   files: bool = False) -> None:
     """Raise UnsafeFrame unless the payload is read-only by construction (plus,
-    with `sounds`, one bounded play-sound call)."""
+    with `sounds`, one bounded play-sound call; with `files`, the upload
+    requests and LBT ACCEPT / INTERRUPT)."""
+    if files and channel in LBT_CHANNELS:
+        if is_safe_lbt(payload):
+            return
+        raise UnsafeFrame(f"LBT message {payload[:1].hex()} not allowed")
     if channel == COMMAND_CHANNEL:
         if not payload or payload[0] not in SAFE_COMMANDS:
             raise UnsafeFrame(f"transport command {payload[:1].hex()} not allowed")
@@ -390,6 +517,9 @@ def check_outgoing(channel: int, payload: bytes, sounds: bool = False) -> None:
         return
     if sounds and msg.kind == "request" and msg.op == RPC and msg.dst == PLAY_SOUND \
             and is_safe_play_sound(msg.body):
+        return
+    if files and msg.kind == "request" and msg.op == RPC and msg.dst in FILE_CALLS \
+            and is_safe_file_call(msg.dst, msg.body):
         return
     if msg.kind == "response" and msg.status == UNSUPPORTED and not msg.body:
         return

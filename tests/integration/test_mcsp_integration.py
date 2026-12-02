@@ -1255,3 +1255,45 @@ def test_leaving_for_a_ride_the_check_still_lets_go_at_once(harness):
     harness.control.Advertise(BIKE, ADVERT, True)
     end = window_end(harness)
     assert end["outcome"].startswith("not charging") and end["seconds"] < 10
+
+
+# ── Files from the bike over LBT (option bike_files) ───────────────────────
+
+FILE_DATA = "0a0408011002" + "ab" * 2500                 # 2.5 kB, arrives in 3 chunks
+
+
+def test_files_are_not_asked_for_while_the_option_is_off(harness):
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
+                                                 "files": {"2": {"stat_01": FILE_DATA}},
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}])
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    page_action({"action": "get_files", "address": BIKE})
+    time.sleep(2)
+    assert not [e for e in harness.capture_events() if e["kind"] == "mcsp_window_start"]
+    assert harness.mcsp_log()["lbt"] == []
+
+
+def test_files_are_listed_fetched_and_saved(harness):
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
+                                                 "files": {"2": {"stat_01": FILE_DATA},
+                                                           "0": {}},
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, env=PEEK)
+    wait_for(lambda: page_state_now().get("files_option"), "option on")
+    page_action({"action": "get_files", "address": BIKE})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    got = wait_for(lambda: next((f for f in (page_state_now().get("bikes", [{}])[0]
+                                              .get("bike_files") or [])
+                                 if f["kind"] == "file"), None), "file saved", timeout=60)
+    assert got["name"] == "stat_01" and got["size"] == len(bytes.fromhex(FILE_DATA))
+    saved = harness.tmp / "capture"
+    files = list(saved.glob("run-*/bike_files/statistic__stat_01"))
+    assert files and files[0].read_bytes() == bytes.fromhex(FILE_DATA)
+    # Only ACCEPT went back on the transfer channels; only the two upload calls.
+    sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
+    assert sent and set(sent) == {"0200000000"}
+    calls = {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4}
+    assert calls == {0x22C2, 0x22C3}
+    wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
