@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.2 – transfers finish the way the Flow app finishes them
+
+- Checked against a decompile of the Flow app's transfer code: once all
+  announced bytes have arrived, the app sends its own COMPLETED (bytes
+  received), then waits for the bike's COMPLETED and compares. The add-on now
+  does the same; before, it only waited for the bike's, which would likely
+  have stalled every transfer until it timed out. The guard allows that
+  COMPLETED on the transfer channels (still no data is ever sent to the bike).
+
 ## 0.10.1 – list the bike's files before fetching any
 
 - **Files on the bike** now has two steps: **List files** asks only for the

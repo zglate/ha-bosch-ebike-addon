@@ -337,11 +337,15 @@ class FakeMcspBike:
                   + bytes([len(rid)]) + rid)
 
     def _on_lbt(self, channel, payload):
+        """Like the bike: after ACCEPT send the data; after the app's
+        COMPLETED(count) answer with our own COMPLETED(size)."""
         LBT_LOG.append({"from_app": payload.hex(), "channel": channel})
-        data = self.lbt_pending.pop(channel, None)
-        if payload[:1] == b"\x02" and data is not None:
+        if payload[:1] == b"\x02" and channel in self.lbt_pending:
+            data = self.lbt_pending[channel]
             for i in range(0, len(data), 1000):
                 self.send(channel, b"\x03" + data[i:i + 1000])
+        elif payload[:1] == b"\x04" and channel in self.lbt_pending:
+            data = self.lbt_pending.pop(channel)
             self.send(channel, b"\x04" + len(data).to_bytes(4, "big"))
 
 

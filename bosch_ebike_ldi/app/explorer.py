@@ -779,19 +779,24 @@ class McspSession:
             if t is not None:
                 self._send_frames(channel, mcsp.lbt_interrupt(4))   # one at a time
                 return
-            self._lbt[channel] = {"dp": m["dp"], "id": m["id"], "size": m["size"],
-                                  "data": bytearray()}
+            self._lbt[channel] = t = {"dp": m["dp"], "id": m["id"], "size": m["size"],
+                                      "data": bytearray(), "acked": False}
             log.info("[%s] Bike sends file %r (%d bytes, to 0x%04X) on channel %d",
                      self.address, m["id"], m["size"], m["dp"], channel)
             self._send_frames(channel, mcsp.lbt_accept())
+            self._lbt_ack_if_complete(channel, t)                  # an empty file
         elif kind == "payload" and t is not None:
             t["data"] += m["data"]
             if len(t["data"]) > t["size"]:
                 self._lbt.pop(channel, None)
                 self._send_frames(channel, mcsp.lbt_interrupt(5))   # size mismatch
                 self._call_hook("on_file_failed", t["dp"], t["id"], "more data than announced")
+            else:
+                self._lbt_ack_if_complete(channel, t)
         elif kind == "completed" and t is not None:
             self._lbt.pop(channel, None)
+            if not t["acked"]:                                     # the bike finished first
+                self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
             if len(t["data"]) == m["size"] == t["size"]:
                 log.info("[%s] Received file %r (%d bytes)", self.address, t["id"], t["size"])
                 self._call_hook("on_bike_file", t["dp"], t["id"], bytes(t["data"]))
@@ -806,6 +811,13 @@ class McspSession:
         elif kind == "pull":
             # The bike wants to read from us (firmware, configuration): not offered.
             self._send_frames(channel, mcsp.lbt_interrupt(3))
+
+    def _lbt_ack_if_complete(self, channel: int, t: dict) -> None:
+        """All announced bytes are in: send our COMPLETED(count), as the Flow
+        app does; the bike then answers with its own COMPLETED."""
+        if not t["acked"] and len(t["data"]) == t["size"]:
+            t["acked"] = True
+            self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
 
     def _on_call_result(self, item: dict, msg: mcsp.Message, latency: int) -> None:
         """The answer to one of our calls: a remote's battery, a sound, files."""

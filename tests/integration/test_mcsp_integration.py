@@ -1291,9 +1291,13 @@ def test_files_are_listed_fetched_and_saved(harness):
     saved = harness.tmp / "capture"
     files = list(saved.glob("run-*/bike_files/statistic__stat_01"))
     assert files and files[0].read_bytes() == bytes.fromhex(FILE_DATA)
-    # Only ACCEPT went back on the transfer channels; only the two upload calls.
+    # Back on the transfer channels: only ACCEPT and our COMPLETED(count), as the
+    # Flow app does; no data. Only the two upload calls on the message bus.
     sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
-    assert sent and set(sent) == {"0200000000"}
+    size = len(bytes.fromhex(FILE_DATA))
+    assert set(sent) <= {"0200000000", "04" + size.to_bytes(4, "big").hex()} | {
+        "04" + n.to_bytes(4, "big").hex() for n in range(0, 200)}          # list sizes
+    assert "04" + size.to_bytes(4, "big").hex() in sent
     calls = {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4}
     assert calls == {0x22C2, 0x22C3}
     wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)

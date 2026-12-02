@@ -291,6 +291,7 @@ def test_on_transfer_channels_only_accept_and_interrupt_are_sent():
     for ch in (2, 3, 4, 5):
         mcsp.check_outgoing(ch, mcsp.lbt_accept(), files=True)
         mcsp.check_outgoing(ch, mcsp.lbt_interrupt(3), files=True)
+        mcsp.check_outgoing(ch, mcsp.lbt_completed(4096), files=True)
     for bad in (bytes([0, 1, 0x42, 0x02, 0, 0, 0, 1, 1]) + b"x",       # a PUSH (us sending data)
                 bytes([3]) + b"data", bytes([2, 0, 0, 0, 9])):            # payload, accept at 9
         with pytest.raises(mcsp.UnsafeFrame):

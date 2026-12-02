@@ -437,9 +437,17 @@ def lbt_interrupt(code: int) -> bytes:
     return bytes([LBT_INTERRUPT, code])
 
 
+def lbt_completed(received: int) -> bytes:
+    """The receiver's COMPLETED(bytes received): the Flow app sends it once it
+    has all announced bytes, then waits for the bike's COMPLETED and compares
+    (ChannelRequestHandler.handlePushRequest, jadx fallback dump)."""
+    return bytes([LBT_COMPLETED]) + received.to_bytes(4, "big")
+
+
 def is_safe_lbt(payload: bytes) -> bool:
-    """Only ACCEPT at offset 0 and INTERRUPT with a known code."""
-    return payload == lbt_accept() or (
+    """Only ACCEPT at offset 0, COMPLETED with a byte count, INTERRUPT with a
+    known code. Never PUSH, PULL or PAYLOAD: we send the bike no data."""
+    return payload == lbt_accept() or (len(payload) == 5 and payload[0] == LBT_COMPLETED) or (
         len(payload) == 2 and payload[0] == LBT_INTERRUPT and payload[1] in LBT_FAILURES)
 
 
