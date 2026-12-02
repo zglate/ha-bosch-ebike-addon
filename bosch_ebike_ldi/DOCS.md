@@ -126,7 +126,9 @@ datapoint once, gently paced, and pauses if the bike moves (`mcsp_sweep`).
   checked against an allowlist before it is sent: reads and subscriptions,
   the getter the Flow app uses for a wireless remote's battery (with nothing
   but the remote's number), and, only with `sounds` on, that bounded
-  play-sound call. Every other call is refused.
+  play-sound call; only with `bike_files` on, the two "please upload"
+  requests for statistic and data-set files and, on the bulk-transfer
+  channels, accepting or refusing a transfer. Every other call is refused.
 - Answers the bike's requests with anything but "unsupported".
 - Connects to a Bosch bike that isn't yours (it logs it and moves on).
 - Holds your bike: a check lets go within seconds unless the bike is
