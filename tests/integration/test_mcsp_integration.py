@@ -1282,7 +1282,7 @@ def test_files_are_listed_fetched_and_saved(harness):
     harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
                          bike_files=True, env=PEEK)
     wait_for(lambda: page_state_now().get("files_option"), "option on")
-    page_action({"action": "get_files", "address": BIKE})
+    page_action({"action": "get_files", "address": BIKE, "mode": "fetch"})
     harness.control.Advertise(BIKE, ADVERT, True)
     got = wait_for(lambda: next((f for f in (page_state_now().get("bikes", [{}])[0]
                                               .get("bike_files") or [])
@@ -1297,3 +1297,21 @@ def test_files_are_listed_fetched_and_saved(harness):
     calls = {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4}
     assert calls == {0x22C2, 0x22C3}
     wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
+
+
+def test_listing_fetches_no_file(harness):
+    harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
+                                                 "files": {"2": {"stat_01": FILE_DATA}, "0": {}},
+                                                 "answers_only_app_links": True}))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, env=PEEK)
+    wait_for(lambda: page_state_now().get("files_option"), "option on")
+    page_action({"action": "get_files", "address": BIKE, "mode": "list"})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    listed = wait_for(lambda: next((f for f in (page_state_now().get("bikes", [{}])[0]
+                                                 .get("bike_files") or [])
+                                    if f["kind"] == "list" and f["files"]), None), "list", timeout=60)
+    assert listed["files"] == [{"name": "stat_01", "size": len(bytes.fromhex(FILE_DATA))}]
+    wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
+    assert [e["push"] for e in harness.mcsp_log()["lbt"] if "push" in e] == ["metadata", "metadata"]
+    assert {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4} == {0x22C2}

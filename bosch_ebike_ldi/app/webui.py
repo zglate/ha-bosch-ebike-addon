@@ -716,9 +716,14 @@ function filesBox(b) {
         "Fetches the bike's statistic and data-set files (the ones the Flow app uploads to " +
         "Bosch) and saves them with the debug capture. Keep the bike switched on near Home " +
         "Assistant with the Flow app closed. The bike may count a fetched file as delivered."),
-      b.files_busy ? $("div", {class: "pill busy"}, $("span", {class: "d"}), "Fetching…")
-        : $("button", {disabled: busy, onclick: () => act("get_files", {address: b.address})},
-            "Get files from the bike"),
+      b.files_busy ? $("div", {class: "pill busy"}, $("span", {class: "d"}), "Working…")
+        : $("div", {style: "display:flex;gap:8px;flex-wrap:wrap"},
+            $("button", {disabled: busy, onclick: () => act("get_files", {address: b.address, mode: "list"})},
+              "List files"),
+            $("button", {disabled: busy || !(b.bike_files || []).some(f => f.kind === "list" && (f.files || []).length),
+                         onclick: () => { if (confirm("Fetch every listed file? The bike may then count " +
+                           "them as delivered, so Bosch might not get them.")) act("get_files",
+                           {address: b.address, mode: "fetch"}); }}, "Fetch all listed")),
       lines.length ? $("div", {style: "margin-top:10px"}, lines) : null));
 }
 

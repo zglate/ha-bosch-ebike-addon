@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 – list the bike's files before fetching any
+
+- **Files on the bike** now has two steps: **List files** asks only for the
+  lists (names and sizes; no file is transferred), and **Fetch all listed**
+  is a separate press with a confirmation.
+
 ## 0.10.0 – files from the bike (experimental, off by default)
 
 - New option **bike_files** (off by default). With it on, a **Files on the

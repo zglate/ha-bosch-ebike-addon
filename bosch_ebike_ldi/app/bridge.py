@@ -2030,7 +2030,7 @@ class EbikeBridge:
             elif action == "remove" and addr in self._known_bikes:
                 self.forget_bike(addr)
             elif action == "get_files" and addr in self._known_bikes:
-                self._get_files(addr)
+                self._get_files(addr, fetch=params.get("mode") == "fetch")
             elif action == "test_sound" and addr in self._known_bikes:
                 self._test_sound(addr, str(params.get("step", "")))
             elif action == "repair" and addr in self._known_bikes:
@@ -2107,7 +2107,9 @@ class EbikeBridge:
     # (research/LBT_TRANSFER.md). Saved raw in the run's capture folder.
     FILE_STEP_SEC = 45                  # wait this long for each list or file push
 
-    def _get_files(self, addr: str) -> None:
+    def _get_files(self, addr: str, fetch: bool = False) -> None:
+        """List the bike's files (fetch False: nothing is transferred but the
+        lists) or list and fetch every listed file."""
         if not self._cfg.get("bike_files"):
             log.warning("Files: switched off (option 'bike_files')")
             return
@@ -2120,7 +2122,8 @@ class EbikeBridge:
             w = self._window
         if w is not None:
             w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
-                          "queue": [], "type": None, "busy": True, "deadline": None}
+                          "queue": [], "type": None, "busy": True, "deadline": None,
+                          "fetch": fetch}
             if w.get("outcome") == "replies":
                 self._files_next(w)
 
@@ -2173,7 +2176,7 @@ class EbikeBridge:
             self._files_note(addr, {"kind": "list", "type": job and job["type"],
                                     "files": [{"name": n, "size": s} for n, s in files]})
             if job:
-                job["queue"] = [n for n, _ in files if mcsp._safe_name(n)]
+                job["queue"] = [n for n, _ in files if mcsp._safe_name(n)] if job["fetch"] else []
                 self._files_next(w)
             return
         path = self._files_save(addr, dp, name, data)
