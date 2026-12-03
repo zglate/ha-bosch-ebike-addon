@@ -130,8 +130,13 @@ hours) and on **Read full details**, the app lists them and fetches only new
 or changed ones, a few seconds. Dated copies are kept in
 `/share/bosch_ebike/bike_files/<bike>/` (the newest 300), so later fetches
 can be compared. Bosch publishes no format for them: the app shows only
-values that matched what the bike reports elsewhere. The bike may treat a
-fetched file as delivered, so Bosch might not receive it.
+values that matched what the bike reports elsewhere. **Once a file has been
+fetched, the bike deletes it** (seen on a real bike), as it does after the
+Flow app uploads it: Bosch won't receive it, and the app's copies are the
+only ones. The page keeps showing the last values until the bike writes new
+files (when it does that isn't known yet; the first ones were written during
+a firmware update). Switch `bike_files` off if you want Bosch to get them
+through the Flow app.
 
 ### Notifications
 

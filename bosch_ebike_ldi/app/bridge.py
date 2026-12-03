@@ -1924,7 +1924,7 @@ class EbikeBridge:
             self._woke.discard(addr)
             self._last_peek[addr] = time.monotonic()
             log.info("[%s] Bike seen on live data: reading everything", addr)
-            GLib.idle_add(lambda: self.start_window(addr=addr, reason="seen") and False)
+            GLib.idle_add(lambda: self.start_window(addr=addr, auto=True, reason="seen") and False)
 
     def _rides_for_page(self, addr: str, recent: list) -> list:
         """Recent rides (stats.py) with the bike's own activity attached when
@@ -2205,6 +2205,40 @@ class EbikeBridge:
         log.info("[%s] Files: checking the bike's files", w["addr"])
         self._files_attach(w, "changed")
         w["files"]["auto"] = True              # the gap counts from a finished check
+
+    def _backfill_files(self) -> None:
+        """The page's values from copies already saved: the bike deletes a file
+        once it has been fetched, so a copy may be all there is. Its own folder
+        per bike; copies from before 0.11 (in run folders) only with one bike."""
+        try:
+            base = self._files_dir.parent
+            older = sorted(base.glob("run-*/bike_files/*"))
+            for addr in self._known_bikes:
+                memory = self._explorer_state.setdefault(addr, {})
+                summary = memory.setdefault("files_summary", {})
+                folder = self._files_dir / addr.replace(":", "")
+                if older and len(self._known_bikes) == 1:
+                    # Old run folders get pruned with the debug captures: keep a copy.
+                    folder.mkdir(parents=True, exist_ok=True)
+                    for path in older:
+                        target = folder / f"{path.parts[-3][4:]}__{path.name}"
+                        if not target.exists():
+                            target.write_bytes(path.read_bytes())
+                own = sorted(folder.glob("*"))
+                found = False
+                for path in own:
+                    part = bikefiles.summarize(path.name.split("__")[-1], path.read_bytes())
+                    if part is None:
+                        continue
+                    old = summary.get(part["kind"])
+                    if old is None or part["file_t"] > old.get("file_t", 0):
+                        summary[part["kind"]] = part
+                        found = True
+                if found:
+                    log.info("[%s] Files: values from %s saved copies", addr, len(summary))
+                    self._save_state()
+        except OSError as exc:
+            log.warning("Files: reading saved copies: %s", exc)
 
     @staticmethod
     def _files_for_page(memory: dict) -> dict:
@@ -3256,6 +3290,7 @@ class EbikeBridge:
         self._build_ui_state()
         GLib.timeout_add_seconds(2, self._build_ui_state)
         self._backfill_history()
+        self._backfill_files()
         webui.start(str(Path(self._capture.run_dir).parent) if self._capture.run_dir
                     else None, state=lambda: self._ui_snapshot, action=self.ui_action)
         # Firmware: first check a minute after start, then daily.

@@ -1438,6 +1438,22 @@ def test_with_read_when_seen_a_bike_on_live_data_is_read_once_per_wake(harness):
     assert len(events(harness, "mcsp_window_start")) == 1
 
 
+def test_saved_copies_fill_the_page_and_old_run_copies_are_kept(harness):
+    """The bike deletes a file once fetched, so saved copies may be all there
+    is: copies from before 0.11 sit in a run folder of the debug capture."""
+    from test_bikefiles import du_file
+    old = harness.tmp / "capture" / "run-20261202-145131" / "bike_files"
+    old.mkdir(parents=True)
+    (old / "statistic__12289_1796074281.bin").write_bytes(du_file())
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}])
+    f = wait_for(lambda: (page_state_now().get("bikes", [{}])[0].get("from_files") or {})
+                 .get("motor_power"), "values from the saved copy")
+    assert f[-1]["s"] == 48
+    kept = harness.tmp / "capture" / "bike_files" / BIKE.replace(":", "") / \
+        "20261202-145131__statistic__12289_1796074281.bin"
+    assert kept.read_bytes() == du_file()
+
+
 def test_a_bike_not_ready_to_send_files_is_asked_again(harness):
     """Seen on the real bike right after switching on: NOT_READY to both lists."""
     config = json.loads(bike_with_files())

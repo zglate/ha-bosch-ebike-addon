@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.3 – the saved copies are the only copies
+
+- Seen on the real bike: once a file has been fetched, the bike deletes it
+  and starts new ones. The app's copies are therefore the only ones. At
+  start, the page's values are now filled from the copies already saved, and
+  copies from before 0.11 (in the debug capture's run folders, which get
+  pruned) are copied into `/share/bosch_ebike/bike_files/<bike>/`.
+- A reading when the bike is seen no longer sends a "full reading finished"
+  notification.
+- Docs: the "may count a fetched file as delivered" caveat is now stated as
+  what happens.
+
 ## 0.12.2 – read when seen also works with live data set up
 
 - With live data set up, the bike connects to the app by itself, so there was

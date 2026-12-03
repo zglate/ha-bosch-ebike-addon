@@ -62,8 +62,8 @@ configuration:
       ones the Flow app uploads to Bosch; only new or changed ones). The page
       shows which assist modes you ride in, how hard the motor works, cell
       balance and stored fault codes from them. Copies are kept in
-      /share/bosch_ebike/bike_files. The bike may treat a fetched file as
-      delivered, so Bosch might not receive it.
+      /share/bosch_ebike/bike_files. The bike deletes a file once it has been
+      fetched, so Bosch won't receive it and these copies are the only ones.
   read_when_seen:
     name: Read whenever the bike is seen
     description: >-
