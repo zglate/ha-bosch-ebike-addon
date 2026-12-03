@@ -196,13 +196,18 @@ class Sequence:
 SAFE_COMMANDS = {CMD_VERSION, CMD_DISABLE_FLOW_CONTROL, CMD_MAX_SEGMENTATION_PACKET}
 SAFE_REQUESTS = {READ, SUBSCRIBE, UNSUBSCRIBE}
 
-# The one call (RPC) allowed: a getter that changes nothing. The System
-# Controller is a Bluetooth central for wireless remotes (Mini Remote); the
-# Flow app asks it for a remote's battery level with this call, passing only
-# the remote's id (a BleCentralPeripheralIdentifier). Any other call, or any
-# other argument, is refused.
+# The calls (RPC) always allowed: getters that change nothing, each only with
+# its exact argument shape. The System Controller is a Bluetooth central for
+# wireless remotes (Mini Remote); the Flow app asks it for a remote's battery
+# level, passing only the remote's id (a BleCentralPeripheralIdentifier). The
+# drive unit answers distance and energy per assist mode, given only the mode's
+# id (a ConfigId, at most 10 characters, e.g. "A100GAAAA0"). Any other call, or
+# any other argument, is refused.
 GET_REMOTE_BATTERY = 0x2220                    # RemoteControl.bleCentralGetBatteryService
-SAFE_CALLS = {GET_REMOTE_BATTERY}
+GET_ASSIST_MODE_STATISTICS = 0x108C            # DriveUnit.getAssistModeStatistics
+ACTIVE_ASSIST_MODES = 0x184E                   # DriveUnit.activeAssistModes: [ConfigId]
+SAFE_CALLS = {GET_REMOTE_BATTERY, GET_ASSIST_MODE_STATISTICS}
+_MODE_ID = re.compile(rb"[A-Z0-9]{1,10}")
 REMOTE_DATABASE = 0x2210                       # RemoteControl.bleCentralDatabase
 REMOTE_BATTERY_CHANGED = 0x2221                # RemoteControl.bleCentralBatteryServiceChanged
 
@@ -224,6 +229,39 @@ def remote_id_body(remote_id: int) -> bytes:
 def is_remote_id_body(body: bytes) -> bool:
     """True only for exactly what remote_id_body() produces (ids up to 255)."""
     return any(body == remote_id_body(i) for i in range(256))
+
+
+def mode_id_body(mode_id: str) -> bytes:
+    """ConfigId {value: mode id}."""
+    raw = mode_id.encode("ascii")
+    return b"\x0a" + bytes([len(raw)]) + raw
+
+
+def is_mode_id_body(body: bytes) -> bool:
+    """True only for a ConfigId holding 1-10 capital letters or digits."""
+    return len(body) >= 3 and body[0] == 0x0A and body[1] == len(body) - 2 \
+        and _MODE_ID.fullmatch(body[2:]) is not None
+
+
+def mode_ids(body: bytes) -> list[str]:
+    """activeAssistModes: repeated {1: ConfigId{1: id}} -> ids that pass the guard."""
+    out = []
+    for number, wire, value in _fields(body):
+        if number == 1 and wire == 2:
+            inner = next((v for n, w, v in _fields(value) if n == 1 and w == 2), b"")
+            if _MODE_ID.fullmatch(inner):
+                out.append(inner.decode("ascii"))
+    return out
+
+
+def assist_mode_statistics(body: bytes) -> dict | None:
+    """AssistModeStatisticsNullable {1: {1: distance m, 2: consumed energy Wh}};
+    empty = no value for that mode."""
+    inner = next((v for n, w, v in _fields(body) if n == 1 and w == 2), None)
+    if inner is None:
+        return None
+    f = {n: v for n, w, v in _fields(inner) if w == 0}
+    return {"m": f.get(1, 0), "wh": f.get(2, 0)}
 
 
 def _fields(body: bytes) -> list[tuple[int, int, object]]:
@@ -520,8 +558,9 @@ def check_outgoing(channel: int, payload: bytes, sounds: bool = False,
     msg = parse_message(payload)
     if msg.kind == "request" and msg.op in SAFE_REQUESTS and not msg.body:
         return
-    if msg.kind == "request" and msg.op == RPC and msg.dst in SAFE_CALLS \
-            and is_remote_id_body(msg.body):
+    if msg.kind == "request" and msg.op == RPC and (
+            (msg.dst == GET_REMOTE_BATTERY and is_remote_id_body(msg.body))
+            or (msg.dst == GET_ASSIST_MODE_STATISTICS and is_mode_id_body(msg.body))):
         return
     if sounds and msg.kind == "request" and msg.op == RPC and msg.dst == PLAY_SOUND \
             and is_safe_play_sound(msg.body):

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 – assist modes read live; files taken without deleting them
+
+- **Range:** the assist-mode bars now come from the drive unit's own count
+  per mode (its getter for distance and energy per mode, given only the
+  mode's id; added to the allowlist), read at every full reading instead of
+  from the files. Always current, and hover a bar for Wh/km in that mode.
+- Files are now taken without confirming the transfer: a confirmed transfer
+  makes the bike delete the file. Right after, the app lists the files again
+  to check the bike kept them (the debug capture shows both lists). Not yet
+  verified on a real bike.
+
 ## 0.12.3 – the saved copies are the only copies
 
 - Seen on the real bike: once a file has been fetched, the bike deletes it

@@ -1498,6 +1498,12 @@ class EbikeBridge:
                 self._record_tricks(addr, ride)
         if dp_id == 0x109A:                       # the bike's current messages
             bike.setdefault("mcsp_state", {})["messages"] = faults.find(value)
+        if dp_id == mcsp.GET_ASSIST_MODE_STATISTICS and isinstance(value, dict):
+            # Distance and energy per assist mode, read live (deletes nothing).
+            memory = self._explorer_state.setdefault(addr, {})
+            memory.setdefault("assist_live", {})[value["mode"]] = {
+                "m": value.get("m", 0), "wh": value.get("wh", 0), "t": time.time()}
+            self._save_state()
         if dp_id == mcsp.GET_REMOTE_BATTERY and isinstance(value, dict):
             self._remote_battery(addr, value.get("remote"), value.get("level"))
         elif dp_id == mcsp.REMOTE_BATTERY_CHANGED and isinstance(value, dict):
@@ -2090,7 +2096,9 @@ class EbikeBridge:
             elif action == "remove" and addr in self._known_bikes:
                 self.forget_bike(addr)
             elif action == "get_files" and addr in self._known_bikes:
-                self._get_files(addr, fetch=params.get("mode") == "fetch")
+                mode = params.get("mode")
+                self._get_files(addr, fetch="all" if mode in ("fetch", "keep") else False,
+                                keep=mode == "keep")
             elif action == "test_sound" and addr in self._known_bikes:
                 self._test_sound(addr, str(params.get("step", "")))
             elif action == "repair" and addr in self._known_bikes:
@@ -2171,9 +2179,10 @@ class EbikeBridge:
     FILE_RETRY_SEC = int(os.environ.get("BOSCH_FILE_RETRY_SEC", 10))           # env: tests
     FILE_NOT_READY_TRIES = 6            # NOT_READY: ask again, up to about a minute
 
-    def _get_files(self, addr: str, fetch: str | bool = False) -> None:
+    def _get_files(self, addr: str, fetch: str | bool = False, keep: bool = False) -> None:
         """List the bike's files; fetch False transfers nothing but the lists,
-        "changed" fetches new or changed files, "all" (or True) every one."""
+        "changed" fetches new or changed files, "all" (or True) every one.
+        keep: take the files without confirming, so the bike keeps them."""
         if not self._cfg.get("bike_files"):
             log.warning("Files: switched off (option 'bike_files')")
             return
@@ -2185,12 +2194,12 @@ class EbikeBridge:
             self.start_window(addr=addr, reason="files")
             w = self._window
         if w is not None:
-            self._files_attach(w, "all" if fetch is True else fetch)
+            self._files_attach(w, "all" if fetch is True else fetch, keep)
 
-    def _files_attach(self, w: dict, fetch) -> None:
+    def _files_attach(self, w: dict, fetch, keep: bool = False) -> None:
         w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
                       "queue": [], "type": None, "busy": True, "deadline": None,
-                      "fetch": fetch}
+                      "fetch": fetch, "keep": keep}
         if w.get("outcome") == "replies":
             self._files_next(w)
 
@@ -2203,7 +2212,9 @@ class EbikeBridge:
         if not forced and time.time() - memory.get("files_auto_t", 0) < FILES_AUTO_GAP_SEC:
             return
         log.info("[%s] Files: checking the bike's files", w["addr"])
-        self._files_attach(w, "changed")
+        # Taken without confirming: a confirmed transfer makes the bike delete
+        # the file (seen on a real bike), and Bosch would never get it.
+        self._files_attach(w, "changed", keep=True)
         w["files"]["auto"] = True              # the gap counts from a finished check
 
     def _backfill_files(self) -> None:
@@ -2247,9 +2258,16 @@ class EbikeBridge:
         summary = memory.get("files_summary") or {}
         out: dict = {}
         du, bat, iss = summary.get("drive_unit"), summary.get("battery"), summary.get("issues")
+        names = memory.get("assist_mode_ids") or {}
+        live = memory.get("assist_live") or {}
+        if live:                              # read live: current, with energy per mode
+            out["assist"] = bikefiles.assist_split(
+                [{"id": mode, "m": v.get("m", 0), "wh": v.get("wh", 0)}
+                 for mode, v in live.items()], names)
+            out["assist_t"] = max(v.get("t", 0) for v in live.values())
+        elif du:
+            out["assist"] = bikefiles.assist_split(du.get("modes"), names)
         if du:
-            out["assist"] = bikefiles.assist_split(du.get("modes"),
-                                                   memory.get("assist_mode_ids") or {})
             power = du.get("motor_power") or {}
             edges, secs = power.get("edges") or [], power.get("seconds") or []
             if len(edges) == len(secs) + 1 and len(secs) > 1:
@@ -2284,6 +2302,7 @@ class EbikeBridge:
         session = self._files_session(w["addr"])
         if not job or session is None:
             return
+        session.lbt_keep = bool(job.get("keep"))
         if job["queue"]:
             name = job["queue"].pop(0)
             job["waiting"] = ("file", name)
@@ -2292,6 +2311,14 @@ class EbikeBridge:
             job["type"] = job["types"].pop(0)
             job["waiting"] = ("list", None)
             session.request_files(job["type"])
+        elif job.get("keep") and job.get("got") and not job.get("verified"):
+            # Files taken without confirming: list once more, to see that the
+            # bike kept them (the page's file history shows both lists).
+            job.update(verified=True, fetch=False,
+                       types=[mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET])
+            log.info("[%s] Files: listing again to check the bike kept them", w["addr"])
+            self._files_next(w)
+            return
         else:
             job["busy"] = False
             job["waiting"] = None
@@ -2349,6 +2376,8 @@ class EbikeBridge:
         path = self._files_save(addr, dp, name, data)
         self._files_note(addr, {"kind": "file", "dp": f"0x{dp:04X}", "name": name,
                                 "size": len(data), "path": path})
+        if job:
+            job["got"] = True
         memory = self._explorer_state.setdefault(addr, {})
         memory.setdefault("files_have", {})[name] = len(data)
         part = bikefiles.summarize(name, data)

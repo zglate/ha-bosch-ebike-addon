@@ -721,6 +721,15 @@ class McspSession:
             for remote in ids:
                 self._enqueue(mcsp.RPC, mcsp.GET_REMOTE_BATTERY, item["src"], item["phase"],
                               body=mcsp.remote_id_body(remote))
+        if msg.status == 0 and item["dp"] == mcsp.ACTIVE_ASSIST_MODES and item["op"] == mcsp.READ:
+            # Distance and energy per assist mode: one getter call per mode.
+            try:
+                modes = mcsp.mode_ids(msg.body)
+            except ValueError:
+                modes = []
+            for mode in modes:
+                self._enqueue(mcsp.RPC, mcsp.GET_ASSIST_MODE_STATISTICS, item["src"],
+                              item["phase"], body=mcsp.mode_id_body(mode))
         if msg.status == 0:
             key = self._source(item)
             self.status["ok_by_source"][key] = self.status["ok_by_source"].get(key, 0) + 1
@@ -795,7 +804,7 @@ class McspSession:
                 self._lbt_ack_if_complete(channel, t)
         elif kind == "completed" and t is not None:
             self._lbt.pop(channel, None)
-            if not t["acked"]:                                     # the bike finished first
+            if not t["acked"] and not self.lbt_keep:               # the bike finished first
                 self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
             if len(t["data"]) == m["size"] == t["size"]:
                 log.info("[%s] Received file %r (%d bytes)", self.address, t["id"], t["size"])
@@ -812,12 +821,27 @@ class McspSession:
             # The bike wants to read from us (firmware, configuration): not offered.
             self._send_frames(channel, mcsp.lbt_interrupt(3))
 
+    # Keep the file on the bike: take all its bytes but don't confirm. A
+    # confirmed transfer (our COMPLETED, as the Flow app sends) makes the bike
+    # delete the file (seen on a real bike); unconfirmed, it presumably keeps it.
+    lbt_keep = False
+
     def _lbt_ack_if_complete(self, channel: int, t: dict) -> None:
         """All announced bytes are in: send our COMPLETED(count), as the Flow
-        app does; the bike then answers with its own COMPLETED."""
-        if not t["acked"] and len(t["data"]) == t["size"]:
-            t["acked"] = True
-            self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
+        app does; the bike then answers with its own COMPLETED. With lbt_keep,
+        deliver the file without confirming."""
+        if t["acked"] or len(t["data"]) != t["size"]:
+            return
+        t["acked"] = True
+        if self.lbt_keep:
+            self._lbt.pop(channel, None)
+            log.info("[%s] Received file %r (%d bytes), not confirmed: the bike keeps it",
+                     self.address, t["id"], t["size"])
+            self._capture.event("lbt_kept", bike=self.address, channel=channel, id=t["id"],
+                                size=t["size"])
+            self._call_hook("on_bike_file", t["dp"], t["id"], bytes(t["data"]))
+            return
+        self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
 
     def _on_call_result(self, item: dict, msg: mcsp.Message, latency: int) -> None:
         """The answer to one of our calls: a remote's battery, a sound, files."""
@@ -831,6 +855,24 @@ class McspSession:
             log.info("[%s] %s: %s", self.address, "List files" if item["dp"] ==
                      mcsp.UPLOAD_METADATA else "Send file", result)
             self._call_hook("on_file_call", item["dp"], result)
+            return
+        if item["dp"] == mcsp.GET_ASSIST_MODE_STATISTICS:
+            mode = body[2:].decode("ascii", "replace")
+            status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
+            stats = error = None
+            if msg.status == 0:
+                try:
+                    stats = mcsp.assist_mode_statistics(msg.body)
+                except ValueError as exc:
+                    error = str(exc)
+            self._capture.event("datapoint", bike=self.address, id=f"0x{item['dp']:04X}",
+                                label="DriveUnit.getAssistModeStatistics", status=status_name,
+                                source=self._source(item), mode=mode, raw=msg.body.hex(),
+                                latency_ms=latency, value=stats, decode_error=error)
+            log.info("[%s] Assist mode %s: %s", self.address, mode,
+                     f"{stats['m']} m, {stats['wh']} Wh" if stats else status_name)
+            if stats is not None:
+                self._call_hook("on_value", item["dp"], {"mode": mode, **stats})
             return
         if item["dp"] == mcsp.PLAY_SOUND:
             status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")

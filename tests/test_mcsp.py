@@ -197,6 +197,37 @@ def test_every_other_call_is_still_refused(dp):
         mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1))
 
 
+@pytest.mark.parametrize("mode", ["A100GAAAA0", "A100ECOP38", "X"])
+def test_the_assist_mode_statistics_getter_is_allowed_with_a_mode_id(mode):
+    mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.GET_ASSIST_MODE_STATISTICS, 1,
+                                        body=mcsp.mode_id_body(mode)))
+
+
+@pytest.mark.parametrize("body", [b"", b"\x0a\x00", b"\x0a\x0bA100GAAAA00", b"\x0a\x02a1",
+                                  b"\x0a\x03A1", b"\x08\x01", mcsp.remote_id_body(1),
+                                  mcsp.mode_id_body("A100") + b"\x10\x01"])
+def test_the_assist_mode_statistics_getter_is_refused_with_anything_else(body):
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.GET_ASSIST_MODE_STATISTICS, 1,
+                                            body=body))
+
+
+def test_the_remote_getter_doesnt_take_a_mode_id():
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.GET_REMOTE_BATTERY, 1,
+                                            body=mcsp.mode_id_body("A100GAAAA0")))
+
+
+def test_active_modes_and_mode_statistics_replies():
+    # The real bike's activeAssistModes, 2026-12-03.
+    raw = bytes.fromhex("0a0c0a0a413130304741414144300a0c0a0a413130304741414146300a0c0a0a"
+                        "413130304741414145300a0c0a0a41313030474141414130")
+    assert mcsp.mode_ids(raw) == ["A100GAAAD0", "A100GAAAF0", "A100GAAAE0", "A100GAAAA0"]
+    reply = b"\x0a\x07" + b"\x08\xd4\xbd\x04" + b"\x10\x80\x08"   # 73428 m, 1024 Wh
+    assert mcsp.assist_mode_statistics(reply) == {"m": 73428, "wh": 1024}
+    assert mcsp.assist_mode_statistics(b"") is None              # no value for this mode
+
+
 def test_writes_to_the_remote_battery_datapoint_are_refused():
     with pytest.raises(mcsp.UnsafeFrame):
         mcsp.check_outgoing(1, mcsp.request(mcsp.WRITE, mcsp.GET_REMOTE_BATTERY, 1,

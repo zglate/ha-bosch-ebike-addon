@@ -545,12 +545,15 @@ function rangeCard(b) {
   if (!modes.length) return section("road", "Range", $("div", {class: "empty"}, "Shown after a full reading."));
   const top = Math.max(...split.map(s => s.pct), 1);
   const hint = [Object.keys(ranges).length ? "Range: the bike's own estimate for the charge at the last full reading." : null,
-    split.length ? "Bars: how much of your riding was in each mode, from the bike's records" + asOf(files(b).drive_file_t) + "." : null];
+    split.length ? "Bars: how much of your riding was in each mode" + (files(b).assist_t
+      ? " (the bike's own count, read " + ago(new Date(files(b).assist_t * 1000).toISOString()) + ")."
+      : ", from the bike's records" + asOf(files(b).drive_file_t) + ".") : null];
   return section("road", "Range", [
     $("div", {class: "modes"}, modes.map(mode => {
       const s = share[mode];
       return [$("div", {class: "l"}, mode),
-        $("div", {class: "share", title: s ? fmt(s.km, 1) + " km in " + mode : ""}, s ? [
+        $("div", {class: "share", title: s ? fmt(s.km, 1) + " km in " + mode +
+          (s.wh_per_km ? " · " + fmt(s.wh_per_km, 1) + " Wh/km" : "") : ""}, s ? [
           $("span", {class: "track"}, $("i", {style: "width:" + Math.max(2, 100 * s.pct / top) + "%"})),
           $("span", {class: "pct"}, (s.pct < 1 ? "<1" : Math.round(s.pct)) + "%")] : null),
         $("div", {class: "r"}, ranges[mode] != null ? fmt(ranges[mode]) + " km" : "—")];

@@ -229,5 +229,9 @@ def assist_split(modes: list, names: dict) -> list[dict]:
     total = sum(m["m"] for m in used)
     if not total:
         return []
-    return [{"mode": names.get(m["id"], m["id"]), "km": round(m["m"] / 1000, 1),
-             "pct": round(100 * m["m"] / total, 1)} for m in used]
+    out = [{"mode": names.get(m["id"], m["id"]), "km": round(m["m"] / 1000, 1),
+            "pct": round(100 * m["m"] / total, 1)} for m in used]
+    for entry, m in zip(out, used):
+        if m.get("wh"):                       # read live: energy too
+            entry["wh_per_km"] = round(m["wh"] / (m["m"] / 1000), 1)
+    return out

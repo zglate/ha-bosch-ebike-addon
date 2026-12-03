@@ -130,13 +130,18 @@ hours) and on **Read full details**, the app lists them and fetches only new
 or changed ones, a few seconds. Dated copies are kept in
 `/share/bosch_ebike/bike_files/<bike>/` (the newest 300), so later fetches
 can be compared. Bosch publishes no format for them: the app shows only
-values that matched what the bike reports elsewhere. **Once a file has been
-fetched, the bike deletes it** (seen on a real bike), as it does after the
-Flow app uploads it: Bosch won't receive it, and the app's copies are the
-only ones. The page keeps showing the last values until the bike writes new
-files (when it does that isn't known yet; the first ones were written during
-a firmware update). Switch `bike_files` off if you want Bosch to get them
-through the Flow app.
+values that matched what the bike reports elsewhere. **Once a transfer is
+confirmed, the bike deletes the file** (seen on a real bike), as it does
+after the Flow app uploads it. So the app takes each file without confirming
+it, then lists the files again to check that the bike kept them (the result
+is in the debug capture; this is still being verified on a real bike). The
+page keeps showing the last values until the bike writes new files (when it
+does that isn't known yet; the first ones were written during a firmware
+update).
+
+The assist-mode bars on the **Range** card come from the drive unit's own
+count per mode, read at every full reading (distance and energy; hover a bar
+for Wh/km), not from the files.
 
 ### Notifications
 
@@ -157,7 +162,8 @@ through the Flow app.
   "positive" sound or a tune of up to 32 notes). Every outgoing MCSP frame is
   checked against an allowlist before it is sent: reads and subscriptions,
   the getter the Flow app uses for a wireless remote's battery (with nothing
-  but the remote's number), and, only with `sounds` on, that bounded
+  but the remote's number), the drive unit's getter for distance and energy
+  per assist mode (with nothing but the mode's id), and, only with `sounds` on, that bounded
   play-sound call; with `bike_files` on (the default), the two "please upload"
   requests for statistic and data-set files and, on the bulk-transfer
   channels, accepting or refusing a transfer. Every other call is refused.

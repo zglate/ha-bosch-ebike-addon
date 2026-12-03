@@ -1380,6 +1380,12 @@ def test_a_charging_reading_fetches_the_files_and_the_page_shows_them(harness):
                    (harness.tmp / "capture" / "bike_files" / BIKE.replace(":", "")).iterdir())
     assert saved == ["collected_data_set__14338_1796067728.bin",       # the empty file isn't asked for
                      "statistic__12289_1796074281.bin", "statistic__1_1796074284.bin"]
+    # Taken without confirming, then listed again: still on the bike.
+    sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
+    assert sent and all(s == "0200000000" for s in sent)
+    lists = [f for f in page_state_now()["bikes"][0]["bike_files"]
+             if f["kind"] == "list" and f.get("type") == 2]
+    assert len(lists) == 2 and lists[0]["files"] == lists[1]["files"]
 
 
 def test_the_next_charging_reading_fetches_only_changed_files(harness):
@@ -1438,6 +1444,55 @@ def test_with_read_when_seen_a_bike_on_live_data_is_read_once_per_wake(harness):
     assert len(events(harness, "mcsp_window_start")) == 1
 
 
+def test_assist_modes_are_read_live_with_energy(harness):
+    import mcsp
+    config = json.loads(bike_with_files())
+    per_mode = {"A100GAAAD0": (1500, 30), "A100GAAAF0": (14500, 200),
+                "A100GAAAE0": (62800, 1100), "A100GAAAA0": (73600, 1500)}
+    reply = lambda m, wh: (lambda inner: b"\x0a" + bytes([len(inner)]) + inner)(
+        field(1, m) + field(2, wh))
+    config["calls"] = {"0x108c": {mcsp.mode_id_body(i).hex(): reply(*v).hex()
+                                  for i, v in per_mode.items()}}
+    config["files"] = {}                                        # nothing from the files
+    harness.control.EnableMcsp(BIKE, json.dumps(config))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    f = wait_for(lambda: (lambda f: f if len(f.get("assist") or []) == 4
+                          and f["assist"][0]["mode"] == "ECO" else None)(
+        page_state_now().get("bikes", [{}])[0].get("from_files") or {}), "live assist modes",
+        timeout=60)
+    assert [(s["mode"], round(s["pct"])) for s in f["assist"]] == [
+        ("ECO", 1), ("TOUR+", 10), ("eMTB", 41), ("TURBO", 48)]
+    assert f["assist"][3]["wh_per_km"] == 20.4 and f["assist_t"] > 0
+    calls = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x108C]
+    assert len(calls) == 4
+
+
+def test_files_can_be_taken_without_the_bike_deleting_them(harness):
+    config = json.loads(bike_with_files())
+    config["values"]["0x0089"] = "0800"                          # not charging: no auto fetch
+    harness.control.EnableMcsp(BIKE, json.dumps(config))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, env=PEEK)
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    page_action({"action": "get_files", "address": BIKE, "mode": "keep"})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    wait_for(files_on_page, "values from the files on the page", timeout=90)
+    window_end(harness, timeout=90)
+    sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
+    assert sent and all(s == "0200000000" for s in sent)         # accepted, never confirmed
+    page_action({"action": "get_files", "address": BIKE, "mode": "list"})
+
+    def listed_again():
+        harness.control.Advertise(BIKE, ADVERT, True)
+        time.sleep(0.5)
+        lists = [f for f in page_state_now()["bikes"][0].get("bike_files") or []
+                 if f["kind"] == "list" and f.get("type") == 2]
+        return len(lists) >= 2 and lists[0]
+    latest = wait_for(listed_again, "a second list", timeout=120)
+    assert [x["name"] for x in latest["files"]] == ["12289_1796074281.bin", "1_1796074284.bin"]
+
+
 def test_saved_copies_fill_the_page_and_old_run_copies_are_kept(harness):
     """The bike deletes a file once fetched, so saved copies may be all there
     is: copies from before 0.11 sit in a run folder of the debug capture."""
@@ -1463,9 +1518,9 @@ def test_a_bike_not_ready_to_send_files_is_asked_again(harness):
                          env={**PEEK, "BOSCH_FILE_RETRY_SEC": "1"})
     harness.control.Advertise(BIKE, ADVERT, True)
     assert wait_for(files_on_page, "values from the files on the page", timeout=90)
-    lists = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
-    assert len(lists) == 4                                  # 2 refused, then both types
     assert window_end(harness, timeout=60)["outcome"] == "replies"
+    lists = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
+    assert len(lists) == 6                    # 2 refused, both types, both again (kept?)
 
 
 def test_files_are_left_alone_when_switched_off(harness):

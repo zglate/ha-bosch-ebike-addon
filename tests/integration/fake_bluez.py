@@ -203,6 +203,7 @@ class FakeMcspBike:
         self.files = config.get("files")
         self.upload_not_ready_left = config.get("upload_not_ready", 0)   # first N upload calls
         self.lbt_pending = {}
+        self.lbt_names = {}                 # channel -> (resource type, file name)
         # Calls (RPC) the fake answers: {"0x2220": {"<argument hex>": "<reply hex>"}}.
         self.calls = {(int(dp, 16), arg): bytes.fromhex(reply)
                       for dp, answers in config.get("calls", {}).items()
@@ -332,11 +333,13 @@ class FakeMcspBike:
         else:
             name = _pb_fields(fields.get(2, b"")).get(1, b"").decode()
             if name in files:
-                self._push(3, 0x4207 if kind == 2 else 0x4205, name, bytes.fromhex(files[name]))
+                self._push(3, 0x4207 if kind == 2 else 0x4205, name, bytes.fromhex(files[name]),
+                           kind)
 
-    def _push(self, channel, dp, rid, data):
+    def _push(self, channel, dp, rid, data, kind=None):
         LBT_LOG.append({"push": rid, "channel": channel})
         self.lbt_pending[channel] = data
+        self.lbt_names[channel] = (kind, rid)
         rid = rid.encode()
         self.send(channel, bytes([0, 1]) + dp.to_bytes(2, "big") + len(data).to_bytes(4, "big")
                   + bytes([len(rid)]) + rid)
@@ -352,6 +355,9 @@ class FakeMcspBike:
         elif payload[:1] == b"\x04" and channel in self.lbt_pending:
             data = self.lbt_pending.pop(channel)
             self.send(channel, b"\x04" + len(data).to_bytes(4, "big"))
+            kind, name = self.lbt_names.pop(channel, (None, None))
+            if kind is not None:            # like the real bike: a delivered file is deleted
+                self.files.get(str(kind), {}).pop(name, None)
 
 
 class Root(dbus.service.Object):
