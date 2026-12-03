@@ -201,6 +201,7 @@ class FakeMcspBike:
         self.values = {int(k, 16): bytes.fromhex(v) for k, v in config.get("values", {}).items()}
         # Files the bike offers over LBT: {"2": {"name": "<hex>"}} (2 = statistic).
         self.files = config.get("files")
+        self.upload_not_ready_left = config.get("upload_not_ready", 0)   # first N upload calls
         self.lbt_pending = {}
         # Calls (RPC) the fake answers: {"0x2220": {"<argument hex>": "<reply hex>"}}.
         self.calls = {(int(dp, 16), arg): bytes.fromhex(reply)
@@ -315,6 +316,10 @@ class FakeMcspBike:
         fields = _pb_fields(body)
         kind = fields.get(1, 0)
         files = self.files.get(str(kind), {})
+        if self.upload_not_ready_left > 0:      # like a bike just switched on
+            self.upload_not_ready_left -= 1
+            self.send(1, dp.to_bytes(2, "big") + reply_to + bytes([0x50 | seq, 0x08, 0x01]))
+            return                                                     # NOT_READY, no push
         self.send(1, dp.to_bytes(2, "big") + reply_to + bytes([0x50 | seq]))     # ACCEPTED
         if dp == 0x22C2:
             entries = b""

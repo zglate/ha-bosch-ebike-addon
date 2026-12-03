@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1 – ask again when the bike isn't ready to send its files
+
+- Right after it's switched on, the bike answers the file lists with "not
+  ready" (the Flow app waits 30 s after connecting). The app now asks again
+  every 10 s, for up to a minute. Seen on the real bike.
+- A check the bike didn't answer no longer starts the 6-hour wait.
+
 ## 0.12.0 – read whenever the bike is seen (option)
 
 - New option **read_when_seen** (off by default). Normally, when the bike

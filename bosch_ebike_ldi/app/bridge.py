@@ -2154,6 +2154,8 @@ class EbikeBridge:
     # full details; dated copies in /share/bosch_ebike/bike_files/<bike>/, and
     # the page's values (bikefiles.py) kept in memory["files_summary"].
     FILE_STEP_SEC = 45                  # wait this long for each list or file push
+    FILE_RETRY_SEC = int(os.environ.get("BOSCH_FILE_RETRY_SEC", 10))           # env: tests
+    FILE_NOT_READY_TRIES = 6            # NOT_READY: ask again, up to about a minute
 
     def _get_files(self, addr: str, fetch: str | bool = False) -> None:
         """List the bike's files; fetch False transfers nothing but the lists,
@@ -2245,7 +2247,7 @@ class EbikeBridge:
         else:
             job["busy"] = False
             job["waiting"] = None
-            if job.get("auto"):
+            if job.get("auto") and job.get("answered"):     # not after NOT_READY etc.
                 self._explorer_state.setdefault(w["addr"], {})["files_auto_t"] = time.time()
                 self._save_state()
             log.info("[%s] Files: done", w["addr"])
@@ -2258,6 +2260,19 @@ class EbikeBridge:
 
     def _files_call(self, addr: str, dp: int, result: str) -> None:
         w, job = self._files_job(addr)
+        if job and result == "NOT_READY" and job.get("not_ready", 0) < self.FILE_NOT_READY_TRIES:
+            # Just switched on, the bike isn't ready to upload yet (the Flow app
+            # waits 30 s after connecting). Ask the same again shortly.
+            job["not_ready"] = job.get("not_ready", 0) + 1
+            if dp == mcsp.UPLOAD_METADATA:
+                job["types"].insert(0, job["type"])
+            elif (job.get("waiting") or (None, None))[1]:
+                job["queue"].insert(0, job["waiting"][1])
+            job["waiting"] = ("retry", None)
+            job["deadline"] = time.monotonic() + self.FILE_RETRY_SEC
+            log.info("[%s] Files: the bike isn't ready to send them yet; asking again in %d s",
+                     addr, self.FILE_RETRY_SEC)
+            return
         if job and result != "ACCEPTED":
             what = "list" if dp == mcsp.UPLOAD_METADATA else "file"
             self._files_note(addr, {"kind": what, "type": job["type"], "result": result,
@@ -2277,6 +2292,7 @@ class EbikeBridge:
             self._files_note(addr, {"kind": "list", "type": job and job["type"],
                                     "files": [{"name": n, "size": s} for n, s in files]})
             if job:
+                job["answered"] = True
                 have = self._explorer_state.setdefault(addr, {}).get("files_have") or {}
                 job["queue"] = [n for n, s in files if s and mcsp._safe_name(n) and (
                     job["fetch"] == "all" or (job["fetch"] and have.get(n) != s))]
@@ -2835,8 +2851,9 @@ class EbikeBridge:
                 self._files_next(window)                     # start
             elif time.monotonic() > job["deadline"]:
                 what, name = job.get("waiting") or ("?", None)
-                self._files_note(window["addr"], {"kind": what, "type": job["type"],
-                                                  "name": name, "result": "nothing came"})
+                if what != "retry":                          # a retry's wait is planned
+                    self._files_note(window["addr"], {"kind": what, "type": job["type"],
+                                                      "name": name, "result": "nothing came"})
                 self._files_next(window)
         if window["outcome"] == "replies" and str(st.get("state", "")).startswith("idle") \
                 and not window.get("sound_waiting") and not (job and job["busy"]):

@@ -1414,6 +1414,20 @@ def test_with_read_when_seen_a_bike_that_isnt_charging_is_read_in_full(harness):
     assert wait_for(files_on_page, "values from the files on the page")
 
 
+def test_a_bike_not_ready_to_send_files_is_asked_again(harness):
+    """Seen on the real bike right after switching on: NOT_READY to both lists."""
+    config = json.loads(bike_with_files())
+    config["upload_not_ready"] = 2
+    harness.control.EnableMcsp(BIKE, json.dumps(config))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], bike_files=True,
+                         env={**PEEK, "BOSCH_FILE_RETRY_SEC": "1"})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    assert wait_for(files_on_page, "values from the files on the page", timeout=90)
+    lists = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
+    assert len(lists) == 4                                  # 2 refused, then both types
+    assert window_end(harness, timeout=60)["outcome"] == "replies"
+
+
 def test_files_are_left_alone_when_switched_off(harness):
     harness.control.EnableMcsp(BIKE, bike_with_files())
     harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
