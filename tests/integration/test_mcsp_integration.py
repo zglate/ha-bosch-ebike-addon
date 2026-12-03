@@ -783,6 +783,46 @@ def test_the_page_shows_the_bike_and_its_buttons_work(harness):
                       and e["reason"] == "button"], "Read now started a read")
 
 
+def test_a_live_data_link_landing_as_a_read_starts_is_dropped_and_the_read_goes_on(harness):
+    """Seen on the real bike: its live-data connect was under way when the read
+    stopped advertising. The read used to sit out its 300 s; now it drops that
+    link and connects on the next advertisement."""
+    harness.control.EnableMcsp(BIKE, bike_values(charging=True))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         env={**PEEK, "BOSCH_WINDOW_SEC": "60"})
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    page_action({"action": "read", "address": BIKE})
+    wait_for(lambda: events(harness, "mcsp_window_start"), "read started")
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))  # the bike's LDI link
+    wait_for(lambda: events(harness, "window_ldi_dropped"), "LDI link dropped")
+    wait_for(lambda: harness.state()["disconnect_calls"], "disconnected")
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline", "gone")
+    assert not events(harness, "mcsp_window_end")              # still waiting, not failed
+    harness.control.Advertise(BIKE, ADVERT, True)
+    end = window_end(harness, timeout=60)
+    assert end["outcome"] == "replies" and end["reason"] == "button"
+
+
+def test_a_bike_that_keeps_reconnecting_ends_the_read_quickly(harness):
+    harness.control.EnableMcsp(BIKE, bike_values(charging=True))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         env={**PEEK, "BOSCH_WINDOW_SEC": "120"})
+    wait_for(lambda: page_state_now().get("bikes"), "page")
+    page_action({"action": "read", "address": BIKE})
+    wait_for(lambda: events(harness, "mcsp_window_start"), "read started")
+    for n in range(1, 4):
+        harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))
+        wait_for(lambda: len(harness.state()["disconnect_calls"]) >= n, f"drop {n}")
+        wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline",
+                 f"gone {n}")
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(SNAPSHOT))  # a fourth time
+    end = window_end(harness, timeout=20)
+    assert end["outcome"].startswith("the bike kept reconnecting") and end["seconds"] < 60
+    assert len(events(harness, "window_ldi_dropped")) == 3
+    time.sleep(1)
+    assert harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online"   # LDI kept
+
+
 def test_a_peek_understands_not_charging_sent_as_an_empty_value(harness):
     """Protobuf sends false as nothing: an empty successful answer is 'no charger'."""
     harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": ""},

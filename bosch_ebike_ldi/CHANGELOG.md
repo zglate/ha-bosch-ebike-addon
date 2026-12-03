@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.3 – a reading no longer stalls when the bike reconnects first
+
+- If the bike's own live-data connection lands just as a full reading (Read
+  full details, Files on the bike, a charge check) starts, the reading drops
+  that connection and connects on the bike's next advertisement, as the
+  Flow app does. Before, it waited out the full 5 minutes and failed ("the
+  bike connected first"). Seen on the real bike when a reading started a few
+  seconds after a charge check ended. After three such reconnects in one
+  reading it stops and says so, and live data stays connected.
+
 ## 0.10.2 – transfers finish the way the Flow app finishes them
 
 - Checked against a decompile of the Flow app's transfer code: once all

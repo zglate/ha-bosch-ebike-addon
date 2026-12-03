@@ -123,6 +123,10 @@ PAIR_WAIT_SEC = int(os.environ.get("BOSCH_PAIR_WAIT_SEC", 180))          # env: 
 # "Connect like the Flow app": the longest the add-on pauses LDI to try MCSP
 # over a connection it opens itself (the phone's role).
 WINDOW_SEC = int(os.environ.get("BOSCH_WINDOW_SEC", 300))                # env: tests
+# The bike's own live-data link can land just as a reading starts (its connect
+# was already under way when advertising stopped). The window drops it and
+# waits for the next advertisement, up to this many times.
+WINDOW_LDI_DROPS = 3
 # Automatic reads ("peek"): when your bike advertises and nothing is connected
 # to it, connect the app's way and ask whether the charger is connected.
 # Charging: read everything. Not charging (about to ride): let go at once.
@@ -1234,11 +1238,26 @@ class EbikeBridge:
                 log.info("[%s] Live data connected: closing the pairing window", bike_addr)
                 self._pairing_until = 0.0
                 self._pairing_window_elapsed()
-        if self._window is not None and self._window["addr"] == bike_addr:
-            self._window.setdefault("connected_at", time.monotonic())
-            self._window["phase"] = ("connected (opened by the add-on)"
-                                     if self._bikes[bike_addr]["central"]
-                                     else "the bike connected first (LDI)")
+        drop_ldi = None
+        w = self._window
+        if w is not None and w["addr"] == bike_addr:
+            if self._bikes[bike_addr]["central"]:
+                w["phase"] = "connected (opened by the add-on)"
+            else:
+                # The bike answers full readings only on a link the add-on opens.
+                # Drop its live-data link; advertising is off, so it can't come
+                # straight back, and the next advertisement gets our connect.
+                w["ldi_drops"] = w.get("ldi_drops", 0) + 1
+                if w["ldi_drops"] <= WINDOW_LDI_DROPS:
+                    log.info("[%s] The bike reconnected for live data as the reading started: "
+                             "dropping that link and connecting on its next advertisement "
+                             "(%d/%d)", bike_addr, w["ldi_drops"], WINDOW_LDI_DROPS)
+                    self._capture.event("window_ldi_dropped", bike=bike_addr,
+                                        count=w["ldi_drops"])
+                    w["phase"] = WAITING
+                    drop_ldi = w
+                else:
+                    w["phase"] = "the bike connected first (LDI)"
         self._bikes[bike_addr]["ldi"] = bool(char_path)
         self._seen(bike_addr)
         self._bosch_paths.add(device_path)
@@ -1257,6 +1276,11 @@ class EbikeBridge:
         # BlueZ released our advert when this bike connected. Re-register it so
         # a second eBike can still discover the bridge by name (not just MAC).
         self._readvertise()
+        if drop_ldi is not None:
+            self._window_drop_ldi(drop_ldi, device_path)
+        elif w is not None and w["addr"] == bike_addr and w.get("ldi_drops", 0) \
+                > WINDOW_LDI_DROPS and not self._bikes[bike_addr]["central"]:
+            self._end_window("the bike kept reconnecting for live data; try again in a minute")
 
     # ── Explorer (GATT inventory + MCSP) ──────────────────────────────────────
 
@@ -1355,7 +1379,8 @@ class EbikeBridge:
         connect. The add-on never reconnects by itself (only the read triggers
         and the button open a link)."""
         if self._window is not None and self._window["addr"] == addr:
-            self._end_window(self._window.get("outcome") or "explored")
+            if self._window["phase"] != WAITING:    # waiting: a dropped LDI link winding down
+                self._end_window(self._window.get("outcome") or "explored")
             return
         bike = self._bikes.get(addr) or {}
         path = bike.get("device_path")
@@ -2642,12 +2667,7 @@ class EbikeBridge:
             bike["mcsp_status"] = None             # judge only this window's session
             self._unregister_advertisement()
             if bike.get("char_path"):
-                def drop_failed(e) -> None:
-                    if self._window is window:
-                        self._end_window(f"couldn't drop the LDI link: {e.get_dbus_name()}")
-                dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, path),
-                               DEVICE_IFACE).Disconnect(reply_handler=lambda: None,
-                                                        error_handler=drop_failed)
+                self._window_drop_ldi(window, path)
             if device_path is not None and not self._is_connected(device_path):
                 self._window_connect(device_path)
             elif self._adapter_path and not self._adopting:
@@ -2657,6 +2677,16 @@ class EbikeBridge:
             log.error("[%s] Full reading couldn't start: %s", target, exc)
             self._end_window(f"couldn't start: {exc}")
         return False
+
+    def _window_drop_ldi(self, window: dict, path) -> None:
+        """Drop the bike's live-data link so the window can connect the Flow
+        app's way (the bike answers full readings only on such a link)."""
+        def drop_failed(e) -> None:
+            if self._window is window:
+                self._end_window(f"couldn't drop the LDI link: {e.get_dbus_name()}")
+        dbus.Interface(self._bus.get_object(BLUEZ_SERVICE, str(path)),
+                       DEVICE_IFACE).Disconnect(reply_handler=lambda: None,
+                                                error_handler=drop_failed)
 
     def _window_connect(self, device_path: str) -> None:
         w = self._window
@@ -2734,6 +2764,8 @@ class EbikeBridge:
     def _on_mcsp_silent(self, addr: str) -> None:
         w = self._window
         if w is not None and w["addr"] == addr:
+            if w["phase"] == WAITING:              # a dropped LDI link winding down
+                return
             bike = self._bikes.get(addr, {})
             self._end_window("connected, but the bike sent nothing on MCSP" if bike.get("central")
                              else "the bike reconnected for LDI before the add-on could connect")
