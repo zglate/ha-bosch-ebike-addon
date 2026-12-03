@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 – read whenever the bike is seen (option)
+
+- New option **read_when_seen** (off by default). Normally, when the bike
+  wakes and isn't charging, the app lets go at once so the Flow app gets the
+  bike. If you don't use the Flow app, switch it on: the app then reads
+  everything, and checks the bike's files, whenever it sees the bike, at most
+  every 10 minutes.
+
 ## 0.11.1 – the files' values say what they are, no more
 
 - Values from the bike's files are labelled with the date the bike wrote the

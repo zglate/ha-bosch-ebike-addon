@@ -1402,6 +1402,18 @@ def test_the_next_charging_reading_fetches_only_changed_files(harness):
     assert len(lists) >= 4                                         # but it did look
 
 
+def test_with_read_when_seen_a_bike_that_isnt_charging_is_read_in_full(harness):
+    values = json.loads(bike_with_files())
+    values["values"]["0x0089"] = "0800"                                   # not charging
+    harness.control.EnableMcsp(BIKE, json.dumps(values))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, read_when_seen=True, env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    end = window_end(harness, timeout=90)
+    assert end["outcome"] == "replies" and end["reason"] == "seen"
+    assert wait_for(files_on_page, "values from the files on the page")
+
+
 def test_files_are_left_alone_when_switched_off(harness):
     harness.control.EnableMcsp(BIKE, bike_with_files())
     harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)

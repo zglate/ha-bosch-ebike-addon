@@ -111,6 +111,10 @@ Two ways, both read-only:
     data set up, the same short reading happens once when the bike comes
     home and stands still (live data pauses for those seconds).
 
+  If you don't use the Flow app, switch on `read_when_seen`: the app then
+  reads everything (and checks the bike's files) whenever it sees the bike,
+  charging or not.
+
   At most one such check every 10 minutes per bike. Turn it off with the
   `mcsp_connect` option; **Read full details** on the page works either way
   (bike on, standing still, Flow app closed; at most 5 minutes).
@@ -230,6 +234,7 @@ this add-on.
 | `mcsp` | true | Full readings over the Flow app's channel |
 | `mcsp_connect` | true | Check the bike when it advertises; read everything when it's charging |
 | `mcsp_sweep` | true | Read every readable datapoint once per firmware |
+| `read_when_seen` | false | Read everything whenever the bike is seen, not only while charging (if you don't use the Flow app) |
 | `bike_files` | true | Fetch the bike's statistic files while charging and on Read full details (see *Files from the bike*) |
 | `sounds`, `tune` | false, empty | Sound test card on the page; the tune as `NOTE:LENGTH` pairs |
 | `mcsp_reconnect_hours` | 6 | Not used since 0.6 (kept so existing configurations stay valid) |

@@ -64,6 +64,13 @@ configuration:
       balance and stored fault codes from them. Copies are kept in
       /share/bosch_ebike/bike_files. The bike may treat a fetched file as
       delivered, so Bosch might not receive it.
+  read_when_seen:
+    name: Read whenever the bike is seen
+    description: >-
+      Off by default: when the bike wakes and isn't charging (you're about to
+      ride), the app lets go at once so the Flow app gets the bike. Switch on
+      if you don't use the Flow app: the app then reads everything (and checks
+      the bike's files) whenever it sees the bike, at most every 10 minutes.
   mcsp_sweep:
     name: Datapoint sweep
     description: Read every readable datapoint once per drive-unit firmware.

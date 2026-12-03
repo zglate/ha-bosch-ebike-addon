@@ -40,6 +40,9 @@ DEFAULTS = {
     # readings and Read full details; the page shows assist modes, motor power,
     # cell balance and stored fault codes from them.
     "bike_files": True,
+    # Read everything whenever the bike is seen, not only while charging (for
+    # riders who don't use the Flow app; otherwise a check lets go at once).
+    "read_when_seen": False,
     # What the add-on tells the bike about itself (the Flow app's component
     # list). Empty serial = "HA-" + the end of the Pi's Bluetooth address.
     "accessory_manufacturer": "Home Assistant",
@@ -50,7 +53,7 @@ DEFAULTS = {
 }
 EXPLORER_OPTIONS = ("mcsp", "mcsp_connect", "mcsp_sweep", "gatt_listen",
                     "raw_entities", "capture", "open_pairing_on_start", "firmware_check",
-                    "notify_full", "sounds", "bike_files")
+                    "notify_full", "sounds", "bike_files", "read_when_seen")
 
 
 class ConfigError(ValueError):

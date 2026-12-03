@@ -1422,9 +1422,11 @@ class EbikeBridge:
         if dp_id == CHARGER_CONNECTED and w is not None and w["addr"] == addr \
                 and w["reason"] == "peek" and w.get("charging") is None:
             w["charging"] = bool(value)
-            if w["charging"]:
-                w["reason"] = "charging"
-                log.info("[%s] The bike is charging: reading everything", addr)
+            if w["charging"] or self._cfg.get("read_when_seen"):
+                # read_when_seen: no Flow app to make way for, so read it all anyway.
+                w["reason"] = "charging" if w["charging"] else "seen"
+                log.info("[%s] %s: reading everything", addr,
+                         "The bike is charging" if w["charging"] else "Bike seen")
                 self._auto_files(w)
             elif w.get("odo_seen"):
                 self._decide_peek(w)

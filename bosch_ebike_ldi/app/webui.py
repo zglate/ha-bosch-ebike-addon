@@ -408,7 +408,7 @@ function status(b) {
 }
 const REASON = {peek: "when plugged in", charging: "while charging", button: "on request",
                 explored: "on request", ride: "after a ride", "sound test": "on request",
-                files: "on request"};
+                files: "on request", seen: "when the bike was seen"};
 function freshness(b) {
   const why = b.last_good && REASON[b.last_good.reason];
   if (b.last_good) return "Full details from " + ago(b.last_good.at) + (why ? " (" + why + ")" : "");

@@ -24,7 +24,7 @@ def test_defaults_with_mosquitto_service():
         "mcsp": True, "mcsp_connect": True, "mcsp_sweep": True,
         "gatt_listen": True, "raw_entities": False, "capture": True,
         "open_pairing_on_start": False, "mcsp_reconnect_hours": 6.0,
-        "firmware_check": True, "notify_full": True, "sounds": False, "tune": "", "bike_files": True,
+        "firmware_check": True, "notify_full": True, "sounds": False, "tune": "", "bike_files": True, "read_when_seen": False,
         "accessory": {"manufacturer": "Home Assistant", "model": "BHA2026",
                       "hardware": "HA-4200-PI", "serial": ""},
         "firmware_page": "https://www.bosch-ebike.com/ca/service/software-update",
