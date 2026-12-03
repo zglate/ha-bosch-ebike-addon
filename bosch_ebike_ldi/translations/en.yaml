@@ -55,11 +55,14 @@ configuration:
       Notes like C6, F#5 or Bb6, a frequency in Hz, or R for a rest. Up to 32
       notes; the length unit is the bike's (most likely milliseconds).
   bike_files:
-    name: Files from the bike (experimental)
+    name: Files from the bike
     description: >-
-      Off by default. When on, the app's page can fetch the bike's statistic
-      and data-set files (the ones the Flow app uploads to Bosch) and save
-      them in the debug capture. The bike may treat a fetched file as
+      On by default. During a charging reading (at most every 6 hours) and on
+      Read full details, fetch the bike's statistic and data-set files (the
+      ones the Flow app uploads to Bosch; only new or changed ones). The page
+      shows which assist modes you ride in, how hard the motor works, cell
+      balance and stored fault codes from them. Copies are kept in
+      /share/bosch_ebike/bike_files. The bike may treat a fetched file as
       delivered, so Bosch might not receive it.
   mcsp_sweep:
     name: Datapoint sweep

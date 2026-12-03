@@ -47,6 +47,7 @@ from gi.repository import GLib
 
 import threading
 
+import bikefiles
 import ble_policy
 import datapoints
 import device_info
@@ -136,6 +137,12 @@ PEEK_GAP_SEC = int(os.environ.get("BOSCH_PEEK_GAP_SEC", 600))            # env: 
 PEEK_DECIDE_SEC = int(os.environ.get("BOSCH_PEEK_DECIDE_SEC", 30))       # env: tests
 CHARGER_CONNECTED = 0x0089
 CHARGE_FOR_RIDER = 0x00BC     # systemStateOfChargeForRider: the % the display and LDI show
+ACTIVE_ASSIST_MODES = 0x184E  # mode ids in the order of the bike's mode names
+# Files from the bike (option bike_files): fetched during a charging reading at
+# most this often (the bike wakes about every 2 h on the charger), and on Read
+# full details. Only new or changed files are transferred; dated copies kept.
+FILES_AUTO_GAP_SEC = int(os.environ.get("BOSCH_FILES_GAP_SEC", 6 * 3600))  # env: tests
+FILES_KEEP = 300                     # copies kept per bike (each a few kB)
 WAITING = "waiting for the bike to advertise"
 _UNSET = object()                    # "nothing shown yet" for the setup notice
 
@@ -376,6 +383,7 @@ class EbikeBridge:
         self._table = datapoints.load_table()
         capture_dir = os.environ.get("BOSCH_CAPTURE_DIR", CAPTURE_DIR)   # env: tests
         self._capture = Capture(capture_dir if config.get("capture", True) else None)
+        self._files_dir = Path(capture_dir) / "bike_files"     # kept whatever 'capture' says
         self._use_mcsp = bool(config.get("mcsp", True))
         self._mcsp_connect = bool(config.get("mcsp_connect", True))
         self._auto_sweep = bool(config.get("mcsp_sweep", True))
@@ -1417,6 +1425,7 @@ class EbikeBridge:
             if w["charging"]:
                 w["reason"] = "charging"
                 log.info("[%s] The bike is charging: reading everything", addr)
+                self._auto_files(w)
             elif w.get("odo_seen"):
                 self._decide_peek(w)
             else:
@@ -1427,6 +1436,15 @@ class EbikeBridge:
             # Long names preferred; short names only until long ones arrive.
             if dp_id == 0x180D or not bike.get("assist_names"):
                 bike["assist_names"] = value
+        if dp_id == ACTIVE_ASSIST_MODES:
+            bike["_active_modes"] = value
+        if dp_id in (ACTIVE_ASSIST_MODES, 0x180D, 0x180C):
+            # The files name assist modes by id ("A100GAAAA0"): keep id -> name.
+            names = bikefiles.mode_names(bike.get("_active_modes"), bike.get("assist_names"))
+            memory = self._explorer_state.setdefault(addr, {})
+            if names and memory.get("assist_mode_ids") != names:
+                memory["assist_mode_ids"] = names
+                self._save_state()
         if self._raw_entities:
             dp = self._table.get(dp_id)
             self._mqtt.publish_datapoint(addr, bike["name"], dp_id,
@@ -2010,6 +2028,7 @@ class EbikeBridge:
                     "sound_tests": memory.get("sound_tests") or [],
                     "bike_files": memory.get("bike_files") or [],
                     "files_busy": bool(((w or {}).get("files") or {}).get("busy")),
+                    "from_files": self._files_for_page(memory),
                     "sound_pending": (w or {}).get("sound"),
                     "firmware": fw,
                 })
@@ -2126,15 +2145,17 @@ class EbikeBridge:
         self._publish_nearby()
         self._refresh_setup()
 
-    # ── Files from the bike (option `bike_files`, off by default) ────────────
+    # ── Files from the bike (option `bike_files`, on by default) ─────────────
     # The bike's statistic and collected-data-set files, the ones the Flow app
     # uploads to Bosch. Asked for with two RPCs; the bike pushes each over LBT
-    # (research/LBT_TRANSFER.md). Saved raw in the run's capture folder.
+    # (research/LBT_TRANSFER.md). Fetched during a charging reading and on Read
+    # full details; dated copies in /share/bosch_ebike/bike_files/<bike>/, and
+    # the page's values (bikefiles.py) kept in memory["files_summary"].
     FILE_STEP_SEC = 45                  # wait this long for each list or file push
 
-    def _get_files(self, addr: str, fetch: bool = False) -> None:
-        """List the bike's files (fetch False: nothing is transferred but the
-        lists) or list and fetch every listed file."""
+    def _get_files(self, addr: str, fetch: str | bool = False) -> None:
+        """List the bike's files; fetch False transfers nothing but the lists,
+        "changed" fetches new or changed files, "all" (or True) every one."""
         if not self._cfg.get("bike_files"):
             log.warning("Files: switched off (option 'bike_files')")
             return
@@ -2146,11 +2167,59 @@ class EbikeBridge:
             self.start_window(addr=addr, reason="files")
             w = self._window
         if w is not None:
-            w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
-                          "queue": [], "type": None, "busy": True, "deadline": None,
-                          "fetch": fetch}
-            if w.get("outcome") == "replies":
-                self._files_next(w)
+            self._files_attach(w, "all" if fetch is True else fetch)
+
+    def _files_attach(self, w: dict, fetch) -> None:
+        w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
+                      "queue": [], "type": None, "busy": True, "deadline": None,
+                      "fetch": fetch}
+        if w.get("outcome") == "replies":
+            self._files_next(w)
+
+    def _auto_files(self, w: dict, forced: bool = False) -> None:
+        """A charging reading (at most every FILES_AUTO_GAP_SEC) or Read full
+        details: also fetch the bike's new or changed files."""
+        if not self._cfg.get("bike_files") or w.get("files"):
+            return
+        memory = self._explorer_state.setdefault(w["addr"], {})
+        if not forced and time.time() - memory.get("files_auto_t", 0) < FILES_AUTO_GAP_SEC:
+            return
+        memory["files_auto_t"] = time.time()
+        log.info("[%s] Files: checking the bike's files", w["addr"])
+        self._files_attach(w, "changed")
+
+    @staticmethod
+    def _files_for_page(memory: dict) -> dict:
+        """What the page shows from the files: assist-mode split, motor power,
+        cell balance and temperatures, stored fault codes."""
+        summary = memory.get("files_summary") or {}
+        out: dict = {}
+        du, bat, iss = summary.get("drive_unit"), summary.get("battery"), summary.get("issues")
+        if du:
+            out["assist"] = bikefiles.assist_split(du.get("modes"),
+                                                   memory.get("assist_mode_ids") or {})
+            power = du.get("motor_power") or {}
+            edges, secs = power.get("edges") or [], power.get("seconds") or []
+            if len(edges) == len(secs) + 1 and len(secs) > 1:
+                # From 100 W up: the first band is mostly standing with the bike on.
+                out["motor_power"] = [{"from": edges[i], "to": edges[i + 1], "s": secs[i]}
+                                      for i in range(1, len(secs))]
+            out["drive_since"] = (du.get("period") or [None])[0]
+            out["drive_file_t"] = du.get("file_t")
+        if bat:
+            out["battery"] = {k: bat.get(k) for k in ("cell_temp_c", "group_top_mv",
+                                                      "group_bottom_mv", "cell_groups")}
+            out["battery_since"] = (bat.get("period") or [None])[0]
+        if iss:
+            stored = []
+            for i in iss.get("issues") or []:
+                info = (faults.find(i["code"]) or [{}])[0]
+                stored.append({"code": info.get("code", f"{i['code']:X}"),
+                               "component": i.get("component"), "at": i.get("at"),
+                               "count": i.get("count"), "title": info.get("title"),
+                               "ignorable": info.get("ignorable", False)})
+            out["stored_issues"] = sorted(stored, key=lambda s: -(s["at"] or 0))
+        return out
 
     def _files_session(self, addr: str):
         return getattr((self._bikes.get(addr) or {}).get("explorer"), "mcsp", None)
@@ -2201,12 +2270,21 @@ class EbikeBridge:
             self._files_note(addr, {"kind": "list", "type": job and job["type"],
                                     "files": [{"name": n, "size": s} for n, s in files]})
             if job:
-                job["queue"] = [n for n, _ in files if mcsp._safe_name(n)] if job["fetch"] else []
+                have = self._explorer_state.setdefault(addr, {}).get("files_have") or {}
+                job["queue"] = [n for n, s in files if s and mcsp._safe_name(n) and (
+                    job["fetch"] == "all" or (job["fetch"] and have.get(n) != s))]
                 self._files_next(w)
             return
         path = self._files_save(addr, dp, name, data)
         self._files_note(addr, {"kind": "file", "dp": f"0x{dp:04X}", "name": name,
                                 "size": len(data), "path": path})
+        memory = self._explorer_state.setdefault(addr, {})
+        memory.setdefault("files_have", {})[name] = len(data)
+        part = bikefiles.summarize(name, data)
+        if part is not None:
+            part["fetched"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            memory.setdefault("files_summary", {})[part["kind"]] = part
+        self._save_state()
         if job:
             self._files_next(w)
 
@@ -2218,15 +2296,18 @@ class EbikeBridge:
             self._files_next(w)
 
     def _files_save(self, addr: str, dp: int, name: str, data: bytes) -> str | None:
-        base = Path(self._capture.run_dir) / "bike_files" if self._capture.run_dir else None
-        if base is None:
-            return None
+        """A dated copy per fetch (later fetches can be compared: per-ride
+        figures); the oldest go beyond FILES_KEEP."""
+        base = self._files_dir / addr.replace(":", "")
         safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)[:100] or "file"
         kind = mcsp.FILE_DPS.get(dp, f"0x{dp:04X}").replace(" ", "_")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         try:
             base.mkdir(parents=True, exist_ok=True)
-            target = base / f"{kind}__{safe}"
+            target = base / f"{stamp}__{kind}__{safe}"
             target.write_bytes(data)
+            for old in sorted(base.iterdir())[:-FILES_KEEP]:
+                old.unlink(missing_ok=True)
             return str(target)
         except OSError as exc:
             log.warning("[%s] Files: couldn't save %r: %s", addr, name, exc)
@@ -2653,6 +2734,8 @@ class EbikeBridge:
                   "started": time.monotonic(), "outcome": None, "auto": auto,
                   "connect_issued": False, "reason": reason}
         self._window = window
+        if reason == "button":                     # Read full details: the files too
+            self._auto_files(window, forced=True)
         # Timers first: whatever fails below, the window ends and advertising returns.
         GLib.timeout_add_seconds(WINDOW_SEC, self._window_deadline, window)
         GLib.timeout_add_seconds(2, self._window_watch, window)

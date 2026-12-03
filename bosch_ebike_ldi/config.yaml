@@ -1,11 +1,12 @@
 name: Bosch eBike
-version: "0.10.3"
+version: "0.11.0"
 slug: bosch_ebike_ldi
 description: >-
   Early version. Battery health, charging, rides, range, messages and live
   data from a Bosch smart system eBike, over the Home Assistant host's
-  Bluetooth, on one page. Read-only: never changes anything on the bike.
-  (An optional, off-by-default sound test is the only thing it can send.)
+  Bluetooth, on one page. Read-only: never changes a setting on the bike.
+  (It fetches the bike's statistic files as the Flow app does; an optional,
+  off-by-default sound test is the only command it can send.)
 url: https://github.com/zglate/ha-bosch-ebike-addon
 stage: experimental
 arch:
@@ -36,7 +37,7 @@ options:
   mcsp_sweep: true
   sounds: false
   tune: ""
-  bike_files: false
+  bike_files: true
   gatt_listen: true
   raw_entities: false
   capture: true

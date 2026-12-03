@@ -142,7 +142,9 @@ class Harness:
         # add-on used to; the default (closed) has its own test.
         opts = {"mqtt_host": "127.0.0.1", "mqtt_port": MQTT_PORT,
                 "log_level": "debug", "open_pairing_on_start": True,
-                "raw_entities": True, **options}          # tests cover the debug entities too
+                "raw_entities": True,                     # tests cover the debug entities too
+                "bike_files": False,                      # on in the add-on; files tests opt in
+                **options}
         opts = {k: v for k, v in opts.items() if v is not None}
         opts_path = self.tmp / "options.json"
         opts_path.write_text(json.dumps(opts))

@@ -51,7 +51,9 @@ def find(value) -> list[dict]:
                         "component": entry.get("component_name", ""),
                         "title": entry.get("title", ""),
                         "description": entry.get("description", ""),
-                        "measures": entry.get("measures", "")})
+                        "measures": entry.get("measures", ""),
+                        # Bosch's own words for retired codes ("Obsolete error code").
+                        "ignorable": "can be ignored" in entry.get("description", "")})
     return out
 
 

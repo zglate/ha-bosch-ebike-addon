@@ -5,8 +5,9 @@
 
 Data and diagnostics from a Bosch smart system eBike, over the Home Assistant
 host's own Bluetooth adapter. No ESP32 or second Pi needed. Read-only: it
-never changes anything on the bike (an optional, off-by-default sound test
-is the only thing it can send).
+never changes a setting on the bike. Besides readings it asks for the bike's
+statistic files, as the Flow app does (option `bike_files`), and, only if you
+switch it on, plays a sound test.
 
 ## Requirements
 
@@ -57,6 +58,14 @@ to it.
     good for;
   - battery, charging, range per assist mode, motor and software (with
     *update available*);
+  - **from the bike's own records** (its statistic files, below), each where
+    it belongs: under **Range**, how much of your riding was in each assist
+    mode; under **Motor**, time at each motor power (small bars, 100–750 W)
+    and time at full power; under **Battery**, cell balance (how close the
+    cell groups' top voltages are; a growing gap is an early sign of a weak
+    group) and the cells' lowest and highest temperature; under messages,
+    older fault codes the bike has stored, folded away, with Bosch's note when
+    a code can be ignored;
   - **live bike data**: how to set up Bosch's live feed (below), and to
     add this app in the Flow app again if live data stops;
   - **bike settings**: name, battery size, remove, and **Replace
@@ -106,6 +115,17 @@ Two ways, both read-only:
 The first full reading of a bike's firmware also reads every other readable
 datapoint once, gently paced, and pauses if the bike moves (`mcsp_sweep`).
 
+**Files from the bike** (`bike_files`, on by default): the bike keeps
+statistic and data-set files that the Flow app uploads to Bosch unread
+(lifetime counters, distance per assist mode, motor-power and battery
+histograms, stored fault codes). During a charging reading (at most every 6
+hours) and on **Read full details**, the app lists them and fetches only new
+or changed ones, a few seconds. Dated copies are kept in
+`/share/bosch_ebike/bike_files/<bike>/` (the newest 300), so later fetches
+can be compared. Bosch publishes no format for them: the app shows only
+values that matched what the bike reports elsewhere. The bike may treat a
+fetched file as delivered, so Bosch might not receive it.
+
 ### Notifications
 
 - **Remote battery low:** once when a wireless remote's coin cell (Mini
@@ -126,7 +146,7 @@ datapoint once, gently paced, and pauses if the bike moves (`mcsp_sweep`).
   checked against an allowlist before it is sent: reads and subscriptions,
   the getter the Flow app uses for a wireless remote's battery (with nothing
   but the remote's number), and, only with `sounds` on, that bounded
-  play-sound call; only with `bike_files` on, the two "please upload"
+  play-sound call; with `bike_files` on (the default), the two "please upload"
   requests for statistic and data-set files and, on the bulk-transfer
   channels, accepting or refusing a transfer. Every other call is refused.
 - Answers the bike's requests with anything but "unsupported".
@@ -207,6 +227,8 @@ this add-on.
 | `mcsp` | true | Full readings over the Flow app's channel |
 | `mcsp_connect` | true | Check the bike when it advertises; read everything when it's charging |
 | `mcsp_sweep` | true | Read every readable datapoint once per firmware |
+| `bike_files` | true | Fetch the bike's statistic files while charging and on Read full details (see *Files from the bike*) |
+| `sounds`, `tune` | false, empty | Sound test card on the page; the tune as `NOTE:LENGTH` pairs |
 | `mcsp_reconnect_hours` | 6 | Not used since 0.6 (kept so existing configurations stay valid) |
 | `gatt_listen` | true | Record every other notifying Bluetooth characteristic |
 | `raw_entities` | false | One hidden diagnostic entity per decoded datapoint |

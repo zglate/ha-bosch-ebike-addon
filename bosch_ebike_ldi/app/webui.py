@@ -230,6 +230,18 @@ svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stro
 .chip.new{background:var(--warn-soft);color:var(--warn)}
 .empty{color:var(--muted);font-size:14px}
 .msg{padding:12px 0;border-top:1px solid var(--line)}.msg:first-of-type{border-top:none;padding-top:2px}
+/* from the bike's files: assist-mode shares, motor power bars, stored codes */
+.modes{display:grid;grid-template-columns:max-content 1fr max-content;row-gap:10px;column-gap:14px;align-items:center}
+.modes .l{color:var(--muted)}.modes .r{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}
+.share{display:flex;align-items:center;gap:8px}
+.share .track{flex:1;height:6px;border-radius:3px;background:var(--soft);overflow:hidden}
+.share .track i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.share .pct{font-size:12px;color:var(--muted);min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+.spark{display:inline-flex;align-items:flex-end;gap:4px;height:36px}
+.spark i{width:12px;border-radius:2px 2px 0 0;background:var(--accent)}
+.spark-ax{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);font-weight:400}
+details.stored>summary{cursor:pointer;font-size:13px;color:var(--muted)}
+details.stored.warn>summary{color:var(--warn)}
 
 /* overview */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:16px}
@@ -395,9 +407,11 @@ function status(b) {
   return ["", seen ? "Not connected · last heard " + seen : "Not heard yet"];
 }
 const REASON = {peek: "when plugged in", charging: "while charging", button: "on request",
-                explored: "on request", ride: "after a ride", "sound test": "on request"};
+                explored: "on request", ride: "after a ride", "sound test": "on request",
+                files: "on request"};
 function freshness(b) {
-  if (b.last_good) return "Full details from " + ago(b.last_good.at) + " (" + (REASON[b.last_good.reason] || "") + ")";
+  const why = b.last_good && REASON[b.last_good.reason];
+  if (b.last_good) return "Full details from " + ago(b.last_good.at) + (why ? " (" + why + ")" : "");
   return "No full details yet";
 }
 // Outcomes worth telling the user about, in plain words. Routine ones stay quiet.
@@ -515,6 +529,65 @@ function rowsEl(list) {
   return $("div", {class: "rows"}, list.map(([l, r]) => [$("div", {class: "l"}, l), $("div", {class: "r"}, r)]));
 }
 
+// ── From the bike's own files (fetched while charging; bikefiles.py) ─────────
+const files = b => b.from_files || {};
+const span = s => { s = Math.round(s || 0); return s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min"
+  : fmt(s / 3600, 1) + " h"; };
+// Period starts are dates (the drive unit's is exactly midnight UTC): show the UTC day.
+const since = t => t ? " (since " + new Date(t * 1000).toLocaleDateString(undefined,
+  {month: "short", day: "numeric", timeZone: "UTC"}) + ")" : "";
+
+// Range per mode, with the share of your riding in each mode beside it.
+function rangeCard(b) {
+  const ranges = b.mcsp.range_by_mode || {}, split = files(b).assist || [];
+  const share = Object.fromEntries(split.map(s => [s.mode, s]));
+  const modes = [...Object.keys(ranges), ...split.map(s => s.mode).filter(n => !(n in ranges))];
+  if (!modes.length) return section("road", "Range", $("div", {class: "empty"}, "Shown after a full reading."));
+  const top = Math.max(...split.map(s => s.pct), 1);
+  const hint = [Object.keys(ranges).length ? "Range: the bike's own estimate for the charge at the last full reading." : null,
+    split.length ? "Bars: how much of your riding was in each mode" + since(files(b).drive_since) + "." : null];
+  return section("road", "Range", [
+    $("div", {class: "modes"}, modes.map(mode => {
+      const s = share[mode];
+      return [$("div", {class: "l"}, mode),
+        $("div", {class: "share", title: s ? fmt(s.km, 1) + " km in " + mode : ""}, s ? [
+          $("span", {class: "track"}, $("i", {style: "width:" + Math.max(2, 100 * s.pct / top) + "%"})),
+          $("span", {class: "pct"}, (s.pct < 1 ? "<1" : Math.round(s.pct)) + "%")] : null),
+        $("div", {class: "r"}, ranges[mode] != null ? fmt(ranges[mode]) + " km" : "—")];
+    })),
+    $("div", {class: "hint", style: "margin-top:12px"}, hint.filter(Boolean).join(" "))]);
+}
+
+// Time at each motor power band (100 W up), as small bars.
+function powerBars(bands) {
+  const max = Math.max(...bands.map(x => x.s), 1);
+  return $("div", {style: "display:inline-block"},
+    $("div", {class: "spark"}, bands.map(x => $("i", {style: "height:" + Math.max(3, 100 * x.s / max) + "%",
+      title: x.from + "–" + x.to + " W: " + span(x.s)}))),
+    $("div", {class: "spark-ax"}, $("span", {}, bands[0].from), $("span", {}, bands[bands.length - 1].to + " W")));
+}
+
+function balanceText(bat) {
+  const t = bat && bat.group_top_mv;
+  if (!t) return null;
+  const gap = t[1] - t[0];      // rule of thumb for a healthy pack: within ~20 mV when full
+  return "within " + gap + " mV when full · " + (gap <= 20 ? "good" : gap <= 50 ? "slightly uneven" : "uneven");
+}
+
+// Stored fault codes (history, not current messages), folded away.
+function storedCodes(b) {
+  const list = files(b).stored_issues || [];
+  if (!list.length) return null;
+  const ignorable = list.every(i => i.ignorable);
+  const n = list.length + " older code" + (list.length > 1 ? "s" : "") + " stored";
+  return $("details", {class: "stored" + (ignorable ? "" : " warn")},
+    $("summary", {}, n + (ignorable ? (list.length > 1 ? ", Bosch says all can be ignored" : ", Bosch says it can be ignored") : "")),
+    list.map(i => $("div", {class: "small", style: "margin-top:6px"},
+      $("b", {style: "font-weight:550"}, i.title || "Unknown code"), " · " + (i.component || "") + " · code " + i.code +
+      " · " + i.count + "× · last " + (i.at ? day(i.at) : "—") + (i.ignorable ? " · can be ignored" : ""))),
+    $("div", {class: "hint"}, "From the bike's own records; the Flow app can't clear them."));
+}
+
 function bikePage(b) {
   const m = b.mcsp, [cls, text] = status(b), p = charge(b), ch = charging(b);
   const readAt = valueTime(b);
@@ -571,8 +644,11 @@ function bikePage(b) {
         f.newer ? $("span", {class: "chip new"}, f.latest + " available")
           : f.latest ? $("span", {class: "chip ok"}, "latest") : null)]))
     : $("div", {class: "empty"}, "Shown after a full reading.");
-  const msgs = m.messages || [];
-  const messages = msgs.length ? $("div", {class: "card pad sec", style: "margin-top:16px"},
+  const msgs = m.messages || [], stored = storedCodes(b);
+  const bat = files(b).battery, power = files(b).motor_power;
+  const messages = !msgs.length ? (stored ? $("div", {class: "card pad", style: "margin-top:16px;padding-top:14px;padding-bottom:14px"},
+      $("div", {class: "small muted", style: "margin-bottom:2px"}, "No messages from the bike"), stored) : null)
+    : $("div", {class: "card pad sec", style: "margin-top:16px"},
     $("h3", {}, icon("info"), "Messages from the bike"),
     msgs.map(f => $("div", {class: "msg"},
       $("div", {}, $("span", {class: "chip " + (f.severity === "Info" ? "ok" : "new"),
@@ -581,11 +657,12 @@ function bikePage(b) {
       $("div", {style: "margin-top:6px;font-weight:550"}, f.title),
       f.description ? $("div", {class: "small muted", style: "margin-top:2px"}, f.description) : null,
       f.measures ? $("div", {class: "small", style: "margin-top:4px"}, f.measures) : null,
-      $("div", {class: "hint"}, "Code " + f.code)))) : null;
+      $("div", {class: "hint"}, "Code " + f.code))),
+    stored ? $("div", {style: "margin-top:10px"}, stored) : null);
   const cols = $("div", {class: "cols"},
     rideCard(b),
     statsCard(b),
-    section("battery", "Battery", details || p != null ? rows([
+    section("battery", "Battery", details || p != null || bat ? rows([
       ["Charge", p == null ? null : current(b) ? Math.round(p) + "%"
         : Math.round(p) + "%" + (readAt ? " · " + (recent(b) ? ago(readAt) : "on " + seenDay) : "")],
       ["Energy left", fmt(m.remaining_energy) && fmt(m.remaining_energy) + " Wh"],
@@ -594,6 +671,11 @@ function bikePage(b) {
       ["Temperature", fmt(m.battery_temperature, 1) && fmt(m.battery_temperature, 1) + " °C"],
       ["Energy delivered so far", fmt(m.lifetime_delivered_wh) && fmt(m.lifetime_delivered_wh) + " Wh"],
       ["Remote battery", remoteText],
+      [$("span", {title: "The highest voltage each cell group has reached" + (bat && bat.group_top_mv
+          ? ": " + bat.group_top_mv.map(v => fmt(v / 1000, 3)).join("–") + " V" : "") +
+          ". A growing gap is an early sign of a weak group."}, "Cell balance"), balanceText(bat)],
+      ["Cell temperature", bat && bat.cell_temp_c
+        ? fmt(bat.cell_temp_c[0]) + "–" + fmt(bat.cell_temp_c[1]) + " °C" + since(files(b).battery_since) : null],
     ]) : $("div", {class: "empty"}, "Shown after a full reading.")),
     section("plug", "Charging", rows([
       ["Charger", !current(b) ? (recent(b) && ch != null
@@ -603,16 +685,17 @@ function bikePage(b) {
       ["Charging mode", m.charging_mode ?? "—"],
       ["Charge limit", m.charge_limit != null ? m.charge_limit + "%" : (m.charging_mode ? "None set" : "—")],
     ])),
-    section("road", "Range", m.range_by_mode && Object.keys(m.range_by_mode).length
-      ? [rows(Object.entries(m.range_by_mode).map(([mode, k]) => [mode, fmt(k) + " km"])),
-         $("div", {class: "hint", style: "margin-top:12px"}, "The bike's own estimate per assist mode, " +
-           "for the charge at the last full reading.")]
-      : $("div", {class: "empty"}, "Shown after a full reading.")),
-    section("motor", "Motor", details ? rows([
+    rangeCard(b),
+    section("motor", "Motor", details || power ? [rows([
       ["Hours with motor help", fmt(m.motor_support_hours) && fmt(m.motor_support_hours) + " h"],
       ["Hours switched on", fmt(m.power_on_hours) && fmt(m.power_on_hours) + " h"],
       ["Temperature", fmt(m.drive_pcb_temperature, 1) && fmt(m.drive_pcb_temperature, 1) + " °C"],
-    ]) : $("div", {class: "empty"}, "Shown after a full reading.")),
+      ["Time at each motor power", power ? powerBars(power) : null],
+      [power ? "At full power (" + power[power.length - 1].from + "–" + power[power.length - 1].to + " W)" : "",
+       power ? span(power[power.length - 1].s) : null],
+    ]), power ? $("div", {class: "hint", style: "margin-top:12px"},
+      "Motor power from the bike's own records" + since(files(b).drive_since) + "; hover a bar for its time.") : null]
+      : $("div", {class: "empty"}, "Shown after a full reading.")),
     section("chip", "Software", [swRows,
       updates.length ? $("div", {class: "hint", style: "margin-top:12px"},
         "Install updates with the Bosch Flow app.") : null]));
@@ -680,7 +763,7 @@ function bikePage(b) {
 
   return [S.bikes.length > 1 ? $("button", {class: "ghost", style: "margin:-6px 0 10px -8px",
       onclick: () => go("")}, icon("back"), "All bikes") : null,
-    hero, stats, messages, cols, live, soundBox(b), filesBox(b), settings, debugBox()];
+    hero, stats, messages, cols, live, soundBox(b), settings, debugBox()];
 }
 
 const mmss = s => Math.floor((s || 0) / 60) + ":" + String((s || 0) % 60).padStart(2, "0");
@@ -697,34 +780,6 @@ function pairingModeHelp(b) {
         "the top bar flashes blue.",
     " This app pairs as soon as it hears the bike (up to 3 minutes), then opens pairing for the " +
     "Flow app step under Live bike data."));
-}
-
-// Files from the bike (option `bike_files`): what was listed and fetched.
-function filesBox(b) {
-  if (!S.files_option) return null;
-  const kb = n => n == null ? "" : n < 1024 ? n + " B" : fmt(n / 1024, 1) + " KB";
-  const lines = (b.bike_files || []).slice(0, 12).map(f => $("div", {class: "small"},
-    ago(f.at) + ": " + (f.kind === "list" ? "list (" + (f.type === 2 ? "statistic" : "data sets") +
-      "): " + ((f.files || []).map(x => x.name + " " + kb(x.size)).join(", ") || "empty")
-      : f.kind === "file" ? "got " + f.name + " · " + kb(f.size)
-      : (f.name || f.kind) + " → " + (f.result || "?"))));
-  return $("details", {class: "card more", open: true},
-    $("summary", {}, icon("chip"), "Files on the bike", $("span", {class: "muted small",
-      style: "font-weight:400"}, "· experimental"), $("span", {class: "chev"}, icon("chev"))),
-    $("div", {class: "body"},
-      $("p", {class: "small", style: "margin-top:0"},
-        "Fetches the bike's statistic and data-set files (the ones the Flow app uploads to " +
-        "Bosch) and saves them with the debug capture. Keep the bike switched on near Home " +
-        "Assistant with the Flow app closed. The bike may count a fetched file as delivered."),
-      b.files_busy ? $("div", {class: "pill busy"}, $("span", {class: "d"}), "Working…")
-        : $("div", {style: "display:flex;gap:8px;flex-wrap:wrap"},
-            $("button", {disabled: busy, onclick: () => act("get_files", {address: b.address, mode: "list"})},
-              "List files"),
-            $("button", {disabled: busy || !(b.bike_files || []).some(f => f.kind === "list" && (f.files || []).length),
-                         onclick: () => { if (confirm("Fetch every listed file? The bike may then count " +
-                           "them as delivered, so Bosch might not get them.")) act("get_files",
-                           {address: b.address, mode: "fetch"}); }}, "Fetch all listed")),
-      lines.length ? $("div", {style: "margin-top:10px"}, lines) : null));
 }
 
 // Sound test (option `sounds`): Bosch's own sound, one test tone (its length

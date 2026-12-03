@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.11.0 – the bike's own records, on the cards where they belong
+
+- The bike's statistic files are now fetched by themselves: during a
+  charging reading (at most every 6 hours) and on **Read full details**. Only
+  new or changed files are transferred; dated copies are kept in
+  `/share/bosch_ebike/bike_files/<bike>/`. Option **bike_files** is now on by
+  default (switch it off to stop); the List / Fetch buttons are gone.
+- Decoded from real files, against values the bike reports elsewhere, and
+  shown on the existing cards:
+  - **Range:** how much of your riding was in each assist mode, as a bar
+    beside each mode's range.
+  - **Motor:** time at each motor power from 100 to 750 W (small bars) and
+    time at full power.
+  - **Battery:** cell balance (how close the cell groups' top voltages are)
+    and the cells' lowest and highest temperature.
+  - **Messages:** older fault codes the bike has stored, folded away under
+    one line, with Bosch's note when a code can be ignored.
+- Fixed: "Full details from … ()" with empty brackets after a files reading.
+
 ## 0.10.3 – a reading no longer stalls when the bike reconnects first
 
 - If the bike's own live-data connection lands just as a full reading (Read

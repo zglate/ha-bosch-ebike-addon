@@ -36,8 +36,10 @@ DEFAULTS = {
     # can send, off unless switched on. tune = "NOTE:LENGTH ...", e.g. "C6:200".
     "sounds": False,
     "tune": "",
-    # Files from the bike (statistic / collected data set), off unless switched on.
-    "bike_files": False,
+    # Files from the bike (statistic / collected data set): fetched during charging
+    # readings and Read full details; the page shows assist modes, motor power,
+    # cell balance and stored fault codes from them.
+    "bike_files": True,
     # What the add-on tells the bike about itself (the Flow app's component
     # list). Empty serial = "HA-" + the end of the Pi's Bluetooth address.
     "accessory_manufacturer": "Home Assistant",

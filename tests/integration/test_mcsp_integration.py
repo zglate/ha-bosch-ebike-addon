@@ -1329,7 +1329,7 @@ def test_files_are_listed_fetched_and_saved(harness):
                                  if f["kind"] == "file"), None), "file saved", timeout=60)
     assert got["name"] == "stat_01" and got["size"] == len(bytes.fromhex(FILE_DATA))
     saved = harness.tmp / "capture"
-    files = list(saved.glob("run-*/bike_files/statistic__stat_01"))
+    files = list(saved.glob("bike_files/*/*__statistic__stat_01"))
     assert files and files[0].read_bytes() == bytes.fromhex(FILE_DATA)
     # Back on the transfer channels: only ACCEPT and our COMPLETED(count), as the
     # Flow app does; no data. Only the two upload calls on the message bus.
@@ -1341,6 +1341,75 @@ def test_files_are_listed_fetched_and_saved(harness):
     calls = {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4}
     assert calls == {0x22C2, 0x22C3}
     wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
+
+
+def bike_with_files():
+    from test_bikefiles import battery_file, du_file, snapshot_file
+    names = ["OFF", "ECO", "TOUR+", "eMTB", "TURBO"]
+    ids = ["A100GAAAD0", "A100GAAAF0", "A100GAAAE0", "A100GAAAA0"]
+    values = {**VALUES, "0x0089": "0801",                                  # charging
+              "0x180d": "".join("0a%02x%s" % (len(n), n.encode().hex()) for n in names),
+              "0x184e": "".join("0a0c0a0a" + i.encode().hex() for i in ids)}
+    files = {"2": {"12289_1796074281.bin": du_file().hex(),
+                   "1_1796074284.bin": battery_file().hex()},
+             "0": {"14338_1796067728.bin": snapshot_file().hex(), "14342_1796074225.bin": ""}}
+    return json.dumps({"values": values, "files": files, "answers_only_app_links": True})
+
+
+def files_on_page():
+    f = (page_state_now().get("bikes", [{}])[0]).get("from_files") or {}
+    ok = f.get("stored_issues") and f.get("battery") and (f.get("assist") or [{}])[0].get("mode") == "ECO"
+    return f if ok else None
+
+
+def test_a_charging_reading_fetches_the_files_and_the_page_shows_them(harness):
+    harness.control.EnableMcsp(BIKE, bike_with_files())
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    f = wait_for(files_on_page, "values from the files on the page", timeout=90)
+    assert [(s["mode"], round(s["pct"])) for s in f["assist"]] == [
+        ("ECO", 1), ("TOUR+", 10), ("eMTB", 41), ("TURBO", 48)]
+    assert len(f["motor_power"]) == 8 and f["motor_power"][-1] == {"from": 700, "to": 750, "s": 48}
+    assert f["battery"]["group_top_mv"] == [4209, 4217] and f["battery"]["cell_temp_c"] == [7.4, 42.9]
+    assert {(i["code"], i["ignorable"]) for i in f["stored_issues"]} == {
+        ("540002", True), ("112001", True)}
+    end = window_end(harness, timeout=90)
+    assert end["outcome"] == "replies" and end["reason"] == "charging"
+    saved = sorted(p.name.split("__", 1)[1] for p in
+                   (harness.tmp / "capture" / "bike_files" / BIKE.replace(":", "")).iterdir())
+    assert saved == ["collected_data_set__14338_1796067728.bin",       # the empty file isn't asked for
+                     "statistic__12289_1796074281.bin", "statistic__1_1796074284.bin"]
+
+
+def test_the_next_charging_reading_fetches_only_changed_files(harness):
+    harness.control.EnableMcsp(BIKE, bike_with_files())
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], bike_files=True,
+                         env={**PEEK, "BOSCH_PEEK_GAP_SEC": "0", "BOSCH_FILES_GAP_SEC": "0"})
+    harness.control.Advertise(BIKE, ADVERT, True)
+    window_end(harness, timeout=90)
+    fetched = lambda: [m for m in harness.mcsp_log()["messages"]
+                       if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C3]
+    assert len(fetched()) == 3
+
+    def second_reading():               # a real bike keeps advertising; the fake once per call
+        harness.control.Advertise(BIKE, ADVERT, True)
+        time.sleep(0.5)
+        return len(events(harness, "mcsp_window_end")) >= 2
+    wait_for(second_reading, "second reading", timeout=150)
+    assert len(fetched()) == 3                                     # nothing new to fetch
+    lists = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
+    assert len(lists) >= 4                                         # but it did look
+
+
+def test_files_are_left_alone_when_switched_off(harness):
+    harness.control.EnableMcsp(BIKE, bike_with_files())
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}], env=PEEK)
+    harness.control.Advertise(BIKE, ADVERT, True)
+    assert window_end(harness, timeout=90)["outcome"] == "replies"
+    assert not [m for m in harness.mcsp_log()["messages"]
+                if m["op"] == 4 and m["dst"] & 0x7FFF in (0x22C2, 0x22C3)]
+    assert not (page_state_now()["bikes"][0].get("from_files") or {})
 
 
 def test_listing_fetches_no_file(harness):
