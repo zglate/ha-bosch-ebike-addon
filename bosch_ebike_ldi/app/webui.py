@@ -533,9 +533,9 @@ function rowsEl(list) {
 const files = b => b.from_files || {};
 const span = s => { s = Math.round(s || 0); return s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min"
   : fmt(s / 3600, 1) + " h"; };
-// Period starts are dates (the drive unit's is exactly midnight UTC): show the UTC day.
-const since = t => t ? " (since " + new Date(t * 1000).toLocaleDateString(undefined,
-  {month: "short", day: "numeric", timeZone: "UTC"}) + ")" : "";
+// The files are snapshots: say when the bike wrote them (lifetime or per period
+// isn't known yet, so no "since").
+const asOf = t => t ? " (as of " + day(t) + ")" : "";
 
 // Range per mode, with the share of your riding in each mode beside it.
 function rangeCard(b) {
@@ -545,7 +545,7 @@ function rangeCard(b) {
   if (!modes.length) return section("road", "Range", $("div", {class: "empty"}, "Shown after a full reading."));
   const top = Math.max(...split.map(s => s.pct), 1);
   const hint = [Object.keys(ranges).length ? "Range: the bike's own estimate for the charge at the last full reading." : null,
-    split.length ? "Bars: how much of your riding was in each mode" + since(files(b).drive_since) + "." : null];
+    split.length ? "Bars: how much of your riding was in each mode, from the bike's records" + asOf(files(b).drive_file_t) + "." : null];
   return section("road", "Range", [
     $("div", {class: "modes"}, modes.map(mode => {
       const s = share[mode];
@@ -567,11 +567,12 @@ function powerBars(bands) {
     $("div", {class: "spark-ax"}, $("span", {}, bands[0].from), $("span", {}, bands[bands.length - 1].to + " W")));
 }
 
+// The highest voltage each cell group has reached (not one simultaneous reading):
+// shown as measured, without a verdict.
 function balanceText(bat) {
   const t = bat && bat.group_top_mv;
   if (!t) return null;
-  const gap = t[1] - t[0];      // rule of thumb for a healthy pack: within ~20 mV when full
-  return "within " + gap + " mV when full · " + (gap <= 20 ? "good" : gap <= 50 ? "slightly uneven" : "uneven");
+  return fmt(t[0] / 1000, 3) + "–" + fmt(t[1] / 1000, 3) + " V (" + (t[1] - t[0]) + " mV apart)";
 }
 
 // Stored fault codes (history, not current messages), folded away.
@@ -671,11 +672,16 @@ function bikePage(b) {
       ["Temperature", fmt(m.battery_temperature, 1) && fmt(m.battery_temperature, 1) + " °C"],
       ["Energy delivered so far", fmt(m.lifetime_delivered_wh) && fmt(m.lifetime_delivered_wh) + " Wh"],
       ["Remote battery", remoteText],
-      [$("span", {title: "The highest voltage each cell group has reached" + (bat && bat.group_top_mv
-          ? ": " + bat.group_top_mv.map(v => fmt(v / 1000, 3)).join("–") + " V" : "") +
-          ". A growing gap is an early sign of a weak group."}, "Cell balance"), balanceText(bat)],
-      ["Cell temperature", bat && bat.cell_temp_c
-        ? fmt(bat.cell_temp_c[0]) + "–" + fmt(bat.cell_temp_c[1]) + " °C" + since(files(b).battery_since) : null],
+      [$("span", {title: "The highest voltage each of the " + ((bat && bat.cell_groups) || "") +
+          " cell groups has reached, from the bike's records" + asOf(files(b).battery_file_t) +
+          ". Groups drifting apart over time can be an early sign of a weak group."},
+        "Cell group peaks"), balanceText(bat)],
+      [$("span", {title: "Lowest and highest of the battery's cell-side sensors, from its records" +
+          asOf(files(b).battery_file_t) + "." + ((bat && bat.other_sensor_max_c || []).length
+          ? " Its other sensors (probably the electronics) reached " +
+            bat.other_sensor_max_c.map(c => fmt(c) + " °C").join(" and ") + "." : "")},
+        "Battery temperature range"),
+       bat && bat.cell_temp_c ? fmt(bat.cell_temp_c[0]) + "–" + fmt(bat.cell_temp_c[1]) + " °C" : null],
     ]) : $("div", {class: "empty"}, "Shown after a full reading.")),
     section("plug", "Charging", rows([
       ["Charger", !current(b) ? (recent(b) && ch != null
@@ -694,7 +700,7 @@ function bikePage(b) {
       [power ? "At full power (" + power[power.length - 1].from + "–" + power[power.length - 1].to + " W)" : "",
        power ? span(power[power.length - 1].s) : null],
     ]), power ? $("div", {class: "hint", style: "margin-top:12px"},
-      "Motor power from the bike's own records" + since(files(b).drive_since) + "; hover a bar for its time.") : null]
+      "Motor power from the bike's own records" + asOf(files(b).drive_file_t) + "; hover a bar for its time.") : null]
       : $("div", {class: "empty"}, "Shown after a full reading.")),
     section("chip", "Software", [swRows,
       updates.length ? $("div", {class: "hint", style: "margin-top:12px"},

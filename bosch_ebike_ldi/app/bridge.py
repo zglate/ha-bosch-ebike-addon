@@ -2184,9 +2184,9 @@ class EbikeBridge:
         memory = self._explorer_state.setdefault(w["addr"], {})
         if not forced and time.time() - memory.get("files_auto_t", 0) < FILES_AUTO_GAP_SEC:
             return
-        memory["files_auto_t"] = time.time()
         log.info("[%s] Files: checking the bike's files", w["addr"])
         self._files_attach(w, "changed")
+        w["files"]["auto"] = True              # the gap counts from a finished check
 
     @staticmethod
     def _files_for_page(memory: dict) -> dict:
@@ -2204,12 +2204,14 @@ class EbikeBridge:
                 # From 100 W up: the first band is mostly standing with the bike on.
                 out["motor_power"] = [{"from": edges[i], "to": edges[i + 1], "s": secs[i]}
                                       for i in range(1, len(secs))]
-            out["drive_since"] = (du.get("period") or [None])[0]
+            # Snapshots: whether they count lifetime or a period isn't known yet,
+            # so the page says when the file was written, not "since".
             out["drive_file_t"] = du.get("file_t")
         if bat:
-            out["battery"] = {k: bat.get(k) for k in ("cell_temp_c", "group_top_mv",
-                                                      "group_bottom_mv", "cell_groups")}
-            out["battery_since"] = (bat.get("period") or [None])[0]
+            out["battery"] = {k: bat.get(k) for k in ("cell_temp_c", "other_sensor_max_c",
+                                                      "group_top_mv", "group_bottom_mv",
+                                                      "cell_groups")}
+            out["battery_file_t"] = bat.get("file_t")
         if iss:
             stored = []
             for i in iss.get("issues") or []:
@@ -2241,6 +2243,9 @@ class EbikeBridge:
         else:
             job["busy"] = False
             job["waiting"] = None
+            if job.get("auto"):
+                self._explorer_state.setdefault(w["addr"], {})["files_auto_t"] = time.time()
+                self._save_state()
             log.info("[%s] Files: done", w["addr"])
             return
         job["deadline"] = time.monotonic() + self.FILE_STEP_SEC

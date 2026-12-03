@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.1 – the files' values say what they are, no more
+
+- Values from the bike's files are labelled with the date the bike wrote the
+  record ("as of Nov 30") instead of "since": whether they count the bike's
+  whole life or a period isn't known yet.
+- Battery: **Cell group peaks** shows the measured voltages (e.g. 4.209–4.217
+  V, 8 mV apart) without a good/uneven verdict; **Battery temperature range**
+  names the hotter sensors in its tooltip instead of leaving them out.
+- The 6-hour gap between automatic file checks now counts from a finished
+  check, so a reading that fails doesn't delay the next one.
+
 ## 0.11.0 – the bike's own records, on the cards where they belong
 
 - The bike's statistic files are now fetched by themselves: during a
@@ -13,8 +24,8 @@
     beside each mode's range.
   - **Motor:** time at each motor power from 100 to 750 W (small bars) and
     time at full power.
-  - **Battery:** cell balance (how close the cell groups' top voltages are)
-    and the cells' lowest and highest temperature.
+  - **Battery:** the cell groups' peak voltages and the battery's
+    temperature range.
   - **Messages:** older fault codes the bike has stored, folded away under
     one line, with Bosch's note when a code can be ignored.
 - Fixed: "Full details from … ()" with empty brackets after a files reading.

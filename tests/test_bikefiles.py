@@ -103,7 +103,8 @@ def test_drive_unit_usage_modes_and_motor_power():
 
 def test_battery_cells_use_the_cool_sensors_and_group_maxima():
     out = bikefiles.summarize("1_1796074284.bin", battery_file())
-    assert out["cell_temp_c"] == [7.4, 42.9]                # sensors 3 and 4 (83, 90) left out
+    assert out["cell_temp_c"] == [7.4, 42.9]                # sensors 3 and 4 (83, 90) apart
+    assert out["other_sensor_max_c"] == [82.9, 90.2]
     assert out["group_top_mv"] == [4209, 4217] and out["group_bottom_mv"] == [2740, 2820]
     assert out["cell_groups"] == 3
 

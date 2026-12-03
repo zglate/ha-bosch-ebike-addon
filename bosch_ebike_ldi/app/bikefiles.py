@@ -135,15 +135,20 @@ def battery(data: bytes) -> dict:
     block = _sub(pw.decode(data), 1)
     out = {"kind": "battery", "period": _period(_sub(block, 1))}
     temps = _sub(block, 10)
-    lows, highs = [], []
-    for sensor in CELL_SENSORS:
+    lows, highs, others = [], [], []
+    celsius = lambda mk: round((mk - MILLI_KELVIN_0C) / 1000, 1)
+    for sensor in range(1, 16):
         f = _sub(temps, sensor)
-        if f:
+        if not f:
+            continue
+        if sensor in CELL_SENSORS:
             lows.append(pw.zigzag(_first(f, 1, 0, 0)))
             highs.append(pw.zigzag(_first(f, 2, 0, 0)))
+        else:
+            others.append(celsius(pw.zigzag(_first(f, 2, 0, 0))))
     if lows:
-        out["cell_temp_c"] = [round((min(lows) - MILLI_KELVIN_0C) / 1000, 1),
-                              round((max(highs) - MILLI_KELVIN_0C) / 1000, 1)]
+        out["cell_temp_c"] = [celsius(min(lows)), celsius(max(highs))]
+        out["other_sensor_max_c"] = others
     groups = [pw.decode(e) for e in _all(_sub(block, 14), 1)]
     if groups:
         tops = [_first(g, 2, 0, 0) for g in groups]

@@ -61,11 +61,14 @@ to it.
   - **from the bike's own records** (its statistic files, below), each where
     it belongs: under **Range**, how much of your riding was in each assist
     mode; under **Motor**, time at each motor power (small bars, 100–750 W)
-    and time at full power; under **Battery**, cell balance (how close the
-    cell groups' top voltages are; a growing gap is an early sign of a weak
-    group) and the cells' lowest and highest temperature; under messages,
-    older fault codes the bike has stored, folded away, with Bosch's note when
-    a code can be ignored;
+    and time at full power; under **Battery**, the highest voltage each cell
+    group has reached (groups drifting apart over time can be an early sign
+    of a weak one; no verdict is given) and the battery's temperature range
+    (its cell-side sensors; the hotter ones, probably the electronics, are in
+    the row's tooltip); under messages, older fault codes the bike has stored,
+    folded away, with Bosch's note when a code can be ignored. Each says
+    when the bike wrote the record ("as of"): whether these count the bike's
+    whole life or a period isn't known yet;
   - **live bike data**: how to set up Bosch's live feed (below), and to
     add this app in the Flow app again if live data stops;
   - **bike settings**: name, battery size, remove, and **Replace
