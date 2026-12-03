@@ -11,7 +11,7 @@ decision is in [the changelog](bosch_ebike_ldi/CHANGELOG.md).
 | What | Bosch's official feed: charge, odometer, speed, cadence, rider power, flags | The Flow app's channel: about 700 readable datapoints |
 | Who connects | The bike, to the add-on (the add-on is a peripheral, like a Garmin) | The add-on, to the bike (central, like the phone) |
 | Set up by | Adding the add-on as an accessory in the Flow app | Nothing extra (uses the bond from the accessory step) |
-| When | Whenever the bike is on, and for the whole charge | Short checks when the bike advertises; full readings while charging or on request |
+| When | Whenever the bike is on, and for the whole charge | Short checks when the bike advertises; full readings while charging, on request, or (option `read_when_seen`) whenever the bike wakes |
 
 Observed on a real bike (Performance Line CX, firmware 21.x):
 
@@ -33,11 +33,20 @@ per 10 minutes per bike): connect as central, read "charger connected"
 - charging: read the curated set (identity, battery, motor, range, ride
   computer, messages), about 12 s on the real bike, then disconnect;
 - not charging: disconnect at once, so the Flow app gets the bike when the
-  rider is about to ride.
+  rider is about to ride; unless the odometer moved since the bike was last
+  seen (back from a ride: read the ride computer first, a few seconds), or
+  `read_when_seen` is on (riders without the Flow app: read everything).
+
+With live data set up the bike connects by itself, so there's no advert to
+check on. Back from a ride (or, with `read_when_seen`, once per wake-up) the
+add-on starts a full reading from the live-data link instead. A live-data
+link that comes back right after a reading isn't a wake-up.
 
 **Full reading** ("Read full details", or "Read bike now" in HA): stop
 advertising, drop the live-data link, connect as central, read, then restore.
-At most 5 minutes.
+At most 5 minutes. If the bike's own live-data link lands as the reading
+starts (its connect was already under way), the reading drops it and
+connects on the next advertisement, up to 3 times.
 
 A session that gets no answers to 20 requests in a row goes silent: it stops
 asking, cancels its timers and reports why.
@@ -51,9 +60,16 @@ asking, cancels its timers and reports why.
   (`mcsp.check_outgoing`): on the transport channel only the version,
   flow-control and segmentation commands; on the message bus only READ,
   SUBSCRIBE and UNSUBSCRIBE requests without a body, "unsupported"
-  responses without a body, and one call (RPC): `bleCentralGetBatteryService`
-  (`0x2220`) with exactly a remote id as its argument. Anything else raises
-  instead of being sent.
+  responses without a body, and two getter calls (RPC), each only with its
+  exact argument: `bleCentralGetBatteryService` (`0x2220`) with a remote id,
+  and `DriveUnit.getAssistModeStatistics` (`0x108C`) with a mode id (a
+  ConfigId of 1-10 capitals or digits, taken from `activeAssistModes`
+  `0x184E`). Anything else raises instead of being sent.
+- With `bike_files` on (the default), the two upload requests
+  (`uploadResourceMetadata` `0x22C2`, `uploadResource` `0x22C3`, with a
+  resource type and a file name the bike listed) and, on the bulk-transfer
+  channels 2-5, ACCEPT, our COMPLETED(count) and INTERRUPT with a failure
+  code. No data is ever sent on those channels. See section 4.
 - With the `sounds` option on (off by default), one more call:
   `RemoteControl.playSound` (`0x2289`) with exactly Bosch's POSITIVE pattern,
   or a CUSTOM tune of 1-32 notes (0-8000 Hz, each 1-2000, total 8000 in the
@@ -69,13 +85,55 @@ asking, cancels its timers and reports why.
 - At most 4 requests in flight, 25 ms apart; back off on OVERLOADED; retry
   NOT_READY a few times; try the other source address if one stays silent.
 
-## 4. State
+## 4. Files from the bike (LBT)
+
+The bike keeps statistic and collected-data-set files that the Flow app
+forwards to Bosch unread. Asked with `0x22C2` (list, per resource type:
+statistic 2, collected data set 0) and `0x22C3` (one file), the bike pushes
+each over Large Binary Transport on MCSP channels 2-5: PUSH, our ACCEPT(0),
+PAYLOAD..., then (as the decompiled Flow app does) our COMPLETED(count) and
+the bike's COMPLETED.
+
+Observed on the real bike:
+
+- Listing changes nothing (the same files were listed again hours later).
+- **A confirmed transfer deletes the file**: after the first fetch the
+  statistic list was empty (NO_CONTENT) and the data-set log restarted with
+  the fetch time in its name.
+- Right after switching on, the bike answers both lists NOT_READY (the Flow
+  app waits 30 s after connecting). The add-on asks again every 10 s, up to a
+  minute.
+
+So the automatic fetch (charging readings at most every 6 h, `read_when_seen`
+readings, and Read full details) takes each new or changed file **without**
+sending our COMPLETED, then lists again to see whether the bike kept it
+(still to be confirmed on the real bike). Dated copies go to
+`/share/bosch_ebike/bike_files/<bike>/` (newest 300); at start the page's
+values are rebuilt from them, and older copies in debug-capture run folders
+are moved there first (those folders get pruned).
+
+`bikefiles.py` decodes only fields that matched values the bike reports over
+the message bus at the same time, or that several independent checks
+support (the research field map is kept privately, because the sample files
+carry serial numbers): drive-unit power-on time, motor time, distance with
+assist and in OFF mode, distance per assist mode, the motor-power histogram;
+battery cell-side temperature range and per-cell-group voltage peaks; stored
+issues per component. Anything unexpected yields nothing rather than an
+error. The page labels these "as of" the file's date: whether they count the
+bike's life or a period isn't known yet. The assist-mode bars come from
+`0x108C` (live, with energy) when the bike answers it.
+
+## 5. State
 
 Per bike, in `/data`: the last values, what each check found, the first
 battery health (for the trend), and a charging and riding history
 (`stats.py`): charges from start to full, and rides as the odometer and
 charge difference between unplugging and the next plug-in. On first start
-the history is rebuilt once from the debug captures already on disk.
+the history is rebuilt once from the debug captures already on disk. Also
+the page's values from the files (`files_summary`), the file names and sizes
+already fetched (`files_have`), the live per-mode counts (`assist_live`) and
+the mode id → name map (`assist_mode_ids`, from `activeAssistModes` and the
+bike's mode names, which come in the same order).
 
 **Replace controller.** State is keyed by the bike's Bluetooth address, and
 fitting a new display or controller (seen with a Kiox 400C) can move the
@@ -89,16 +147,19 @@ address already added as a second bike is merged: its own entities are
 removed, then the same move. Devices whose name says "remote" are never
 paired (they pair with the bike's display or controller).
 
-## 5. The page
+## 6. The page
 
 `webui.py` serves one page through Home Assistant ingress (only the
 Supervisor's proxy and localhost may connect). The page polls a JSON
 snapshot every 2 s and posts a few actions (read, stop, add, start pairing,
-remove, settings). It is bike-first: charge and status, then health,
-messages, the bike's ride computer, charging and riding stats, and the
-details.
+remove, settings, replace, repair, test sound, get files). It is bike-first:
+charge and status, then health, messages, the bike's ride computer,
+charging and riding stats, and the details. Values from the bike's files sit
+on the card they belong to (assist modes beside Range, motor power under
+Motor, cell peaks and temperature range under Battery, stored codes folded
+under messages) rather than on a card of their own.
 
-## 6. Accessory identity
+## 7. Accessory identity
 
 While advertising for live data, the add-on serves a Bluetooth Device
 Information service. The Flow app shows Model Number (`2A24`) as *Part
@@ -107,14 +168,14 @@ number*, Serial Number (`2A25`) as *Serial number* and Software Revision
 alias. Product code stays empty for accessories (System ID, IEEE and PnP ID
 were tried).
 
-## 7. Firmware
+## 8. Firmware
 
 Each component reports its product name and versions. Bosch's public
 software-update page lists `Name: version` lines; matching tries the exact
 name, then `<name> smart system`, then for batteries `Batteries smart
 system`. No match means "unknown", never a guess. Information only.
 
-## 8. Verification
+## 9. Verification
 
 - Unit tests for every pure module.
 - Integration tests: the real `bridge.py` against a fake BlueZ and a fake
