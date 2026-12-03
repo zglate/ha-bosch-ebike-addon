@@ -1414,6 +1414,30 @@ def test_with_read_when_seen_a_bike_that_isnt_charging_is_read_in_full(harness):
     assert wait_for(files_on_page, "values from the files on the page")
 
 
+def test_with_read_when_seen_a_bike_on_live_data_is_read_once_per_wake(harness):
+    """Live data set up: the bike connects by itself, so there's no check when
+    it advertises. read_when_seen reads once per wake-up, not again when live
+    data comes back after that reading."""
+    config = json.loads(bike_with_files())
+    config["values"]["0x0089"] = "0800"
+    harness.control.EnableMcsp(BIKE, json.dumps(config))
+    harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
+                         bike_files=True, read_when_seen=True, env=PEEK)
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(HOME))       # the bike's LDI link
+    wait_for(lambda: [e for e in events(harness, "mcsp_window_start") if e["reason"] == "seen"],
+             "a reading when seen on live data", timeout=30)
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "offline",
+             "live data paused")
+    harness.control.Advertise(BIKE, ADVERT, True)
+    end = window_end(harness, timeout=90)
+    assert end["outcome"] == "replies" and end["reason"] == "seen"
+    assert wait_for(files_on_page, "values from the files on the page")
+    harness.control.Connect(BIKE, True, True, dbus.ByteArray(HOME))       # live data back
+    wait_for(lambda: harness.mqtt.get(f"bosch_ebike/{SLUG}/availability") == "online", "back")
+    time.sleep(5)
+    assert len(events(harness, "mcsp_window_start")) == 1
+
+
 def test_a_bike_not_ready_to_send_files_is_asked_again(harness):
     """Seen on the real bike right after switching on: NOT_READY to both lists."""
     config = json.loads(bike_with_files())

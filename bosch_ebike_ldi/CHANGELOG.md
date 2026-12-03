@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.2 – read when seen also works with live data set up
+
+- With live data set up, the bike connects to the app by itself, so there was
+  no check when it woke up. With **read_when_seen** on, the app now reads
+  once per wake-up on live data too: live data pauses for the reading, as it
+  does after a ride. Live data coming back after that reading doesn't count
+  as a new wake-up.
+
 ## 0.12.1 – ask again when the bike isn't ready to send its files
 
 - Right after it's switched on, the bike answers the file lists with "not

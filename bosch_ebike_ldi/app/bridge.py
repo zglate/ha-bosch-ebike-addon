@@ -431,6 +431,8 @@ class EbikeBridge:
         self._connect_called: dict[str, float] = {}  # device path -> monotonic
         self._connected_at: dict[str, float] = {}    # device path -> monotonic
         self._abandoned: set[str] = set()            # window connects to drop if they land
+        self._woke: set[str] = set()                 # live data up after a wake (read_when_seen)
+        self._window_ended: dict[str, float] = {}    # bike -> monotonic end of its last reading
         self._bridge_link: str | None = None         # markdown link to the bridge device
         # Firmware: Bosch's published versions (cached across restarts).
         self._firmware_check = bool(config.get("firmware_check", True))
@@ -1234,6 +1236,10 @@ class EbikeBridge:
         # Did we open this link (central connect), or did the bike (LDI)?
         self._bikes[bike_addr]["central"] = self._opened_by_us(device_path)
         self._trouble.pop(bike_addr, None)          # a good connection: no trouble
+        if char_path and not self._bikes[bike_addr]["central"] and \
+                not (self._window and self._window["addr"] == bike_addr) and \
+                time.monotonic() - self._window_ended.get(bike_addr, -1e9) > 60:
+            self._woke.add(bike_addr)        # a wake-up, not live data back after a reading
         if char_path and not self._bikes[bike_addr]["central"]:
             # The bike connects to us for LDI: never open central links to it
             # automatically (only "Connect like the Flow app" does, with LDI paused).
@@ -1906,11 +1912,19 @@ class EbikeBridge:
         trip = ((self._explorer_state.get(addr, {}).get("history") or {}).get("trip") or {})
         if trip.get("to_t") and time.time() - trip["to_t"] < 20:
             return                                 # still rolling in: wait a moment
-        if not self._back_from_ride(addr):
-            return
-        bike["_ride_read_started"] = True
-        log.info("[%s] Back from a ride: reading the bike's ride computer", addr)
-        GLib.idle_add(lambda: self.start_window(addr=addr, reason="ride") and False)
+        if self._back_from_ride(addr):
+            bike["_ride_read_started"] = True
+            log.info("[%s] Back from a ride: reading the bike's ride computer", addr)
+            GLib.idle_add(lambda: self.start_window(addr=addr, reason="ride") and False)
+        elif self._cfg.get("read_when_seen") and addr in self._woke \
+                and time.monotonic() - self._last_peek.get(addr, -1e9) >= PEEK_GAP_SEC:
+            # No Flow app to make way for: once per wake-up (at most every
+            # PEEK_GAP_SEC), pause live data briefly and read everything.
+            bike["_ride_read_started"] = True
+            self._woke.discard(addr)
+            self._last_peek[addr] = time.monotonic()
+            log.info("[%s] Bike seen on live data: reading everything", addr)
+            GLib.idle_add(lambda: self.start_window(addr=addr, reason="seen") and False)
 
     def _rides_for_page(self, addr: str, recent: list) -> list:
         """Recent rides (stats.py) with the bike's own activity attached when
@@ -2759,6 +2773,8 @@ class EbikeBridge:
         self._window = window
         if reason == "button":                     # Read full details: the files too
             self._auto_files(window, forced=True)
+        elif reason == "seen":                     # read_when_seen, bike on live data
+            self._auto_files(window)
         # Timers first: whatever fails below, the window ends and advertising returns.
         GLib.timeout_add_seconds(WINDOW_SEC, self._window_deadline, window)
         GLib.timeout_add_seconds(2, self._window_watch, window)
@@ -2892,6 +2908,7 @@ class EbikeBridge:
             return
         self._window = None
         addr = w["addr"]
+        self._window_ended[addr] = time.monotonic()
         try:
             if outcome.startswith(("not charging", "no charger answer")):
                 log.info("[%s] Not charging: left the bike to the Flow app", addr)
