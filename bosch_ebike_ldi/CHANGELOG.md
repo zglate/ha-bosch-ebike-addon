@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1 – end a kept file's transfer with an interrupt
+
+- Seen on the real bike with 0.13.0: a transfer left unconfirmed keeps the
+  bike's uploads busy (every later request: "not ready"), and the list
+  itself is a transfer too. Now lists are confirmed as before (that never
+  deleted anything), and a file is taken in full and its transfer then
+  ended with INTERRUPT ("unknown"), the protocol's way to say a transfer
+  didn't complete, so the bike should keep the file and be free for the
+  next one. Still to be confirmed on the real bike.
+- Confirmed on the real bike: the live assist-mode counts match the files'
+  per-mode distances to the metre, with energy per mode.
+
 ## 0.13.0 – assist modes read live; files taken without deleting them
 
 - **Range:** the assist-mode bars now come from the drive unit's own count

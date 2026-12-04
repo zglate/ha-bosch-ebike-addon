@@ -317,8 +317,10 @@ class FakeMcspBike:
         fields = _pb_fields(body)
         kind = fields.get(1, 0)
         files = self.files.get(str(kind), {})
-        if self.upload_not_ready_left > 0:      # like a bike just switched on
-            self.upload_not_ready_left -= 1
+        if self.upload_not_ready_left > 0 or self.lbt_pending:
+            # Like the real bike: just switched on, or a transfer not yet
+            # confirmed or interrupted keeps its uploads busy.
+            self.upload_not_ready_left = max(0, self.upload_not_ready_left - 1)
             self.send(1, dp.to_bytes(2, "big") + reply_to + bytes([0x50 | seq, 0x08, 0x01]))
             return                                                     # NOT_READY, no push
         self.send(1, dp.to_bytes(2, "big") + reply_to + bytes([0x50 | seq]))     # ACCEPTED
@@ -358,6 +360,9 @@ class FakeMcspBike:
             kind, name = self.lbt_names.pop(channel, (None, None))
             if kind is not None:            # like the real bike: a delivered file is deleted
                 self.files.get(str(kind), {}).pop(name, None)
+        elif payload[:1] == b"\x05" and channel in self.lbt_pending:
+            self.lbt_pending.pop(channel)   # the app gave up: the file stays
+            self.lbt_names.pop(channel, None)
 
 
 class Root(dbus.service.Object):

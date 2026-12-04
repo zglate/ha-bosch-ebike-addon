@@ -132,9 +132,10 @@ or changed ones, a few seconds. Dated copies are kept in
 can be compared. Bosch publishes no format for them: the app shows only
 values that matched what the bike reports elsewhere. **Once a transfer is
 confirmed, the bike deletes the file** (seen on a real bike), as it does
-after the Flow app uploads it. So the app takes each file without confirming
-it, then lists the files again to check that the bike kept them (the result
-is in the debug capture; this is still being verified on a real bike). The
+after the Flow app uploads it. So the app takes each file in full and then
+ends its transfer as not completed (an interrupt), and lists the files again
+to check that the bike kept them (the result is in the debug capture; this
+is still being verified on a real bike). The
 page keeps showing the last values until the bike writes new files (when it
 does that isn't known yet; the first ones were written during a firmware
 update).

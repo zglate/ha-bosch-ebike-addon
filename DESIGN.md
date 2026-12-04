@@ -104,13 +104,21 @@ Observed on the real bike:
   app waits 30 s after connecting). The add-on asks again every 10 s, up to a
   minute.
 
+- A transfer left unconfirmed keeps the bike's uploads busy: every later
+  request answers NOT_READY (seen with 0.13.0, which also left the list
+  unconfirmed).
+
 So the automatic fetch (charging readings at most every 6 h, `read_when_seen`
-readings, and Read full details) takes each new or changed file **without**
-sending our COMPLETED, then lists again to see whether the bike kept it
-(still to be confirmed on the real bike). Dated copies go to
+readings, and Read full details) confirms lists, takes each new or changed
+file in full and then ends its transfer with INTERRUPT(0) instead of our
+COMPLETED, then lists again to see whether the bike kept it (still to be
+confirmed on the real bike). Dated copies go to
 `/share/bosch_ebike/bike_files/<bike>/` (newest 300); at start the page's
 values are rebuilt from them, and older copies in debug-capture run folders
 are moved there first (those folders get pruned).
+
+The live per-mode getter `0x108C` returned exactly the files' per-mode
+distances (1440, 14485, 62756, 73556 m on the real bike), plus energy.
 
 `bikefiles.py` decodes only fields that matched values the bike reports over
 the message bus at the same time, or that several independent checks

@@ -1356,6 +1356,18 @@ def bike_with_files():
     return json.dumps({"values": values, "files": files, "answers_only_app_links": True})
 
 
+def assert_kept_not_confirmed(harness):
+    """Every file transfer ended with INTERRUPT, never our COMPLETED for its size;
+    the lists (metadata) were confirmed as before."""
+    log = harness.mcsp_log()["lbt"]
+    files = [e for e in log if "push" in e and e["push"] != "metadata"]
+    sent = [e["from_app"] for e in log if "from_app" in e]
+    assert files and sent.count("0500") == len(files)
+    from test_bikefiles import battery_file, du_file, snapshot_file
+    for data in (du_file(), battery_file(), snapshot_file()):
+        assert "04" + len(data).to_bytes(4, "big").hex() not in sent
+
+
 def files_on_page():
     f = (page_state_now().get("bikes", [{}])[0]).get("from_files") or {}
     ok = f.get("stored_issues") and f.get("battery") and (f.get("assist") or [{}])[0].get("mode") == "ECO"
@@ -1380,9 +1392,8 @@ def test_a_charging_reading_fetches_the_files_and_the_page_shows_them(harness):
                    (harness.tmp / "capture" / "bike_files" / BIKE.replace(":", "")).iterdir())
     assert saved == ["collected_data_set__14338_1796067728.bin",       # the empty file isn't asked for
                      "statistic__12289_1796074281.bin", "statistic__1_1796074284.bin"]
-    # Taken without confirming, then listed again: still on the bike.
-    sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
-    assert sent and all(s == "0200000000" for s in sent)
+    # Files interrupted instead of confirmed (lists confirmed), then listed again: still there.
+    assert_kept_not_confirmed(harness)
     lists = [f for f in page_state_now()["bikes"][0]["bike_files"]
              if f["kind"] == "list" and f.get("type") == 2]
     assert len(lists) == 2 and lists[0]["files"] == lists[1]["files"]
@@ -1479,8 +1490,7 @@ def test_files_can_be_taken_without_the_bike_deleting_them(harness):
     harness.control.Advertise(BIKE, ADVERT, True)
     wait_for(files_on_page, "values from the files on the page", timeout=90)
     window_end(harness, timeout=90)
-    sent = [e["from_app"] for e in harness.mcsp_log()["lbt"] if "from_app" in e]
-    assert sent and all(s == "0200000000" for s in sent)         # accepted, never confirmed
+    assert_kept_not_confirmed(harness)
     page_action({"action": "get_files", "address": BIKE, "mode": "list"})
 
     def listed_again():

@@ -804,8 +804,10 @@ class McspSession:
                 self._lbt_ack_if_complete(channel, t)
         elif kind == "completed" and t is not None:
             self._lbt.pop(channel, None)
-            if not t["acked"] and not self.lbt_keep:               # the bike finished first
-                self._send_frames(channel, mcsp.lbt_completed(len(t["data"])))
+            if not t["acked"]:                                     # the bike finished first
+                self._send_frames(channel, mcsp.lbt_interrupt(self.KEEP_INTERRUPT)
+                                  if self.lbt_keep and t["dp"] in mcsp.FILE_DPS
+                                  else mcsp.lbt_completed(len(t["data"])))
             if len(t["data"]) == m["size"] == t["size"]:
                 log.info("[%s] Received file %r (%d bytes)", self.address, t["id"], t["size"])
                 self._call_hook("on_bike_file", t["dp"], t["id"], bytes(t["data"]))
@@ -821,22 +823,26 @@ class McspSession:
             # The bike wants to read from us (firmware, configuration): not offered.
             self._send_frames(channel, mcsp.lbt_interrupt(3))
 
-    # Keep the file on the bike: take all its bytes but don't confirm. A
-    # confirmed transfer (our COMPLETED, as the Flow app sends) makes the bike
-    # delete the file (seen on a real bike); unconfirmed, it presumably keeps it.
+    # Keep the file on the bike: take all its bytes, then end the transfer with
+    # INTERRUPT instead of confirming it. A confirmed transfer (our COMPLETED, as
+    # the Flow app sends) makes the bike delete the file; one left unconfirmed
+    # keeps the bike's uploads busy (NOT_READY afterwards). Both seen on a real
+    # bike. Lists (0x4204) are always confirmed: that never deleted anything.
     lbt_keep = False
+    KEEP_INTERRUPT = 0                       # "unknown": the transfer didn't complete
 
     def _lbt_ack_if_complete(self, channel: int, t: dict) -> None:
         """All announced bytes are in: send our COMPLETED(count), as the Flow
         app does; the bike then answers with its own COMPLETED. With lbt_keep,
-        deliver the file without confirming."""
+        a file is delivered and its transfer interrupted instead."""
         if t["acked"] or len(t["data"]) != t["size"]:
             return
         t["acked"] = True
-        if self.lbt_keep:
+        if self.lbt_keep and t["dp"] in mcsp.FILE_DPS:
             self._lbt.pop(channel, None)
-            log.info("[%s] Received file %r (%d bytes), not confirmed: the bike keeps it",
-                     self.address, t["id"], t["size"])
+            self._send_frames(channel, mcsp.lbt_interrupt(self.KEEP_INTERRUPT))
+            log.info("[%s] Received file %r (%d bytes); transfer interrupted so the bike "
+                     "keeps it", self.address, t["id"], t["size"])
             self._capture.event("lbt_kept", bike=self.address, channel=channel, id=t["id"],
                                 size=t["size"])
             self._call_hook("on_bike_file", t["dp"], t["id"], bytes(t["data"]))
