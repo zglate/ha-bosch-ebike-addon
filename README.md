@@ -83,8 +83,9 @@ does, and bonds only while the adapter is pairable. The tests cover:
   link (back from a ride; once per wake-up), the full-reading window, its
   time limit, and a live-data link that lands as a reading starts;
 - the read-only guarantee: every byte sent is checked, the only calls are
-  the remote-battery getter with a remote's number and the assist-mode
-  statistics getter with a mode id, every other call (play sound, buzzer,
+  the remote getters (battery, device information) with a remote's number
+  and the assist-mode statistics getter with a mode id, file lists of any
+  type but files only of the statistic and data-set types, every other call (play sound, buzzer,
   remote connect/clear, button simulation ...) is refused, and the sweep
   covers exactly the readable table;
 - files from the bike: listed, only new or changed ones fetched, NOT_READY

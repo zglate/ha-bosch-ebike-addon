@@ -134,11 +134,15 @@ values that matched what the bike reports elsewhere. **Once a transfer is
 confirmed, the bike deletes the file** (seen on a real bike), as it does
 after the Flow app uploads it. So the app takes each file in full and then
 ends its transfer as not completed (an interrupt), and lists the files again
-to check that the bike kept them (the result is in the debug capture; this
-is still being verified on a real bike). The
-page keeps showing the last values until the bike writes new files (when it
-does that isn't known yet; the first ones were written during a firmware
-update).
+to check that the bike kept them (the result is in the debug capture). On a
+real bike the files were still listed afterwards and the bike answered
+normally. Asking for a data-set file makes the bike close that log and start
+a new, empty one, which is fetched once it has content. The page keeps
+showing the last statistic values until the bike writes new statistic files
+(when it does that isn't known yet; the first ones were written during a
+firmware update). The bike's other file lists (developer logs, user data,
+trusted data packs) are listed too, names and sizes in the debug capture;
+those files are never fetched.
 
 The assist-mode bars on the **Range** card come from the drive unit's own
 count per mode, read at every full reading (distance and energy; hover a bar
@@ -162,11 +166,13 @@ for Wh/km), not from the files.
   **Sound test** card can ask the display/controller to play a sound (Bosch's
   "positive" sound or a tune of up to 32 notes). Every outgoing MCSP frame is
   checked against an allowlist before it is sent: reads and subscriptions,
-  the getter the Flow app uses for a wireless remote's battery (with nothing
+  the getter the Flow app uses for a wireless remote's battery and the two
+  next to it for that remote's device information (each with nothing
   but the remote's number), the drive unit's getter for distance and energy
   per assist mode (with nothing but the mode's id), and, only with `sounds` on, that bounded
   play-sound call; with `bike_files` on (the default), the two "please upload"
-  requests for statistic and data-set files and, on the bulk-transfer
+  requests (lists of any file type; files only of the statistic and data-set
+  types) and, on the bulk-transfer
   channels, accepting or refusing a transfer. Every other call is refused.
 - Answers the bike's requests with anything but "unsupported".
 - Connects to a Bosch bike that isn't yours (it logs it and moves on).

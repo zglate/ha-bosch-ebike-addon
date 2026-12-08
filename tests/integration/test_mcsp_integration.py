@@ -969,7 +969,8 @@ def test_the_wireless_remotes_battery_is_read_like_the_flow_app_does(harness):
     bleCentralGetBatteryService with the remote's id. Low: alert once."""
     values = {**VALUES, "0x0089": "0801", "0x2210": "0a000a020801"}
     calls = {"0x2220": {"": "0a020855",          # remote 0: 85 %
-                        "0801": "0a02080f"}}     # remote 1: 15 %
+                        "0801": "0a02080f"},     # remote 1: 15 %
+             "0x221e": {"0801": "0a050a03" + b"BSH".hex()}}   # remote 1's device information
     harness.control.EnableMcsp(BIKE, json.dumps({"values": values, "calls": calls,
                                                  "answers_only_app_links": True}))
     sup = FakeSupervisor()
@@ -983,10 +984,15 @@ def test_the_wireless_remotes_battery_is_read_like_the_flow_app_does(harness):
         assert state["remote_battery"] == 15
         key = f"bosch_ebike_remote_low_{SLUG.replace('_', '')}"
         wait_for(lambda: notes(sup, key), "low-battery notification")
-        # Only that one call, only with a remote id as its argument.
+        # Only the remote getters (battery, device information), only with a
+        # remote id as their argument; the device information is recorded.
         calls_sent = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4]
-        assert {m["dst"] & 0x7FFF for m in calls_sent} == {0x2220}
+        assert {m["dst"] & 0x7FFF for m in calls_sent} == {0x2220, 0x221E, 0x221F}
         assert {m["body"] for m in calls_sent} == {"", "0801"}
+        dis = wait_for(lambda: [e for e in events(harness, "datapoint")
+                                if e.get("id") == "0x221E" and e.get("status") == "SUCCESS"],
+                       "device information recorded")
+        assert dis[0]["remote"] == 1 and dis[0]["raw"] == "0a050a03" + b"BSH".hex()
     finally:
         sup.server.shutdown()
 
@@ -1317,7 +1323,8 @@ def test_files_are_not_asked_for_while_the_option_is_off(harness):
 def test_files_are_listed_fetched_and_saved(harness):
     harness.control.EnableMcsp(BIKE, json.dumps({"values": {**VALUES, "0x0089": "0801"},
                                                  "files": {"2": {"stat_01": FILE_DATA},
-                                                           "0": {}},
+                                                           "0": {},
+                                                           "3": {"user_01": FILE_DATA}},
                                                  "answers_only_app_links": True}))
     harness.start_bridge(open_pairing_on_start=False, bikes=[{"address": BIKE}],
                          bike_files=True, env=PEEK)
@@ -1341,6 +1348,18 @@ def test_files_are_listed_fetched_and_saved(harness):
     calls = {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4}
     assert calls == {0x22C2, 0x22C3}
     wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
+    # Every type listed: statistic and data set first, then dev log, user data
+    # and trusted data pack; a user-data file is listed but never fetched.
+    import mcsp
+    lists = [m["body"] for m in harness.mcsp_log()["messages"]
+             if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
+    assert lists[:5] == [mcsp.metadata_body(t).hex() for t in (2, 0, 1, 3, 4)]
+    fetches = [m["body"] for m in harness.mcsp_log()["messages"]
+               if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C3]
+    assert fetches == [mcsp.resource_body(2, "stat_01").hex()]
+    user = [f for f in page_state_now()["bikes"][0]["bike_files"]
+            if f["kind"] == "list" and f.get("type") == 3]
+    assert user and user[0]["files"] == [{"name": "user_01", "size": len(bytes.fromhex(FILE_DATA))}]
 
 
 def bike_with_files():
@@ -1530,7 +1549,7 @@ def test_a_bike_not_ready_to_send_files_is_asked_again(harness):
     assert wait_for(files_on_page, "values from the files on the page", timeout=90)
     assert window_end(harness, timeout=60)["outcome"] == "replies"
     lists = [m for m in harness.mcsp_log()["messages"] if m["op"] == 4 and m["dst"] & 0x7FFF == 0x22C2]
-    assert len(lists) == 6                    # 2 refused, both types, both again (kept?)
+    assert len(lists) == 9                    # 2 refused, all 5 types, the 2 again (kept?)
 
 
 def test_files_are_left_alone_when_switched_off(harness):
@@ -1557,5 +1576,5 @@ def test_listing_fetches_no_file(harness):
                                     if f["kind"] == "list" and f["files"]), None), "list", timeout=60)
     assert listed["files"] == [{"name": "stat_01", "size": len(bytes.fromhex(FILE_DATA))}]
     wait_for(lambda: not page_state_now()["bikes"][0]["files_busy"], "job finished", timeout=90)
-    assert [e["push"] for e in harness.mcsp_log()["lbt"] if "push" in e] == ["metadata", "metadata"]
+    assert [e["push"] for e in harness.mcsp_log()["lbt"] if "push" in e] == ["metadata"] * 5
     assert {m["dst"] & 0x7FFF for m in harness.mcsp_log()["messages"] if m["op"] == 4} == {0x22C2}

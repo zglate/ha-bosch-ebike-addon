@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.13.2 – list every file type; the Mini Remote's device information
+
+- Files: after the statistic and data-set lists, the bike is also asked for
+  its lists of developer logs, user data and trusted data packs (the drive
+  unit reports user-data storage). Names and sizes only: those files are
+  never fetched (the guard refuses it).
+- Readings also read the display's "ready to upload" flag (`0x22C1`), the
+  one the Flow app checks before asking for files.
+- Each wireless remote is also asked for its device information (maker,
+  model, serial, firmware): two getters next to the battery one, same
+  argument (the remote's id). Recorded in the capture only for now.
+
+## Earlier notes (released with 0.13.2)
+
+- Confirmed on the real bike (2026-12-05): ending a file's transfer with the
+  interrupt keeps the file (both were listed again with the same size) and
+  the bike answered the next requests normally (no "not ready"). No new
+  stored issue appeared.
+- Seen at the same time: asking for a data-set file makes the bike close that
+  log and start a new, empty one. A 54 KB data-set file of a type not seen
+  before is the drive unit's tuning-detection record: every 2 s or so, the
+  measured speed, the speed its model predicts, and motor torque. Its speed
+  adds up to the odometer distance. It's saved but not shown yet.
+
 ## 0.13.1 – end a kept file's transfer with an interrupt
 
 - Seen on the real bike with 0.13.0: a transfer left unconfirmed keeps the

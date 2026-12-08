@@ -305,12 +305,15 @@ def samples_from_captures(paths, address: str) -> list:
 
 
 # ── Tricks over time ─────────────────────────────────────────────────────────
-# The bike counts tricks per activity only (on the first real bike a new
-# activity starts at each power-on) and has no lifetime trick totals. So the
+# The bike counts tricks per activity only (what starts a new activity isn't
+# known yet: on a Kiox 400C some readings found one started seconds earlier,
+# others kept the previous one; see the research notes) and has no lifetime
+# trick totals. So the
 # add-on keeps one small entry per activity it managed to read, keyed by the
-# activity id, and adds them up. Units as the bike sends them (to be confirmed
-# on a real ride): durations most likely ms, distances and heights most
-# likely cm. An activity not read before the bike powers on again is missed.
+# activity id, and adds them up. Units as the bike sends them (Bosch's schema,
+# TrickStats): jump duration ms, jump distance 0.01 m, jump height mm (signed);
+# wheelie/manual/stoppie distance 0.1 m and duration 0.1 s. An activity not
+# read before the bike starts a new one is missed.
 
 TRICK_FIELDS = {"jumps": 1, "wheelies": 2, "manuals": 3, "stoppies": 13,
                 "air": 7, "jump_distance": 4, "jump_height": 10}

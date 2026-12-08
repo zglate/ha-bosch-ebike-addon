@@ -112,7 +112,7 @@ IDENTITY = {
 # The bike's own ride computer (System Controller "activity"): the current
 # or last ride, kept on the bike, so also for rides without the phone.
 ACTIVITY = {
-    0x2241: "activity_id",       # {1: id}: one per activity (the bike resets it daily)
+    0x2241: "activity_id",       # {1: id}: one per activity (when a new one starts: see stats.py)
     0x2242: "start_time",        # Unix seconds
     0x2243: "moving_seconds",    # duration without stops, s
     0x2245: "start_odometer_m",
@@ -148,6 +148,7 @@ CURATED_READS = [
     0x1809, 0x1814, 0x1815, 0x182D, 0x1857, 0x185A, 0x185B, 0x185C,
     0x185D, 0x1884,                                     # drive unit, live values
     0x2185, 0x2151,                                     # service due, active issue
+    0x22C1,                     # ready to upload files: empty = READY (0), {1: 1} NOT_READY
 ]
 CURATED_SUBSCRIBES = [
     0x208E,                                             # keyExchangePending

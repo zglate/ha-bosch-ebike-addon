@@ -60,14 +60,17 @@ asking, cancels its timers and reports why.
   (`mcsp.check_outgoing`): on the transport channel only the version,
   flow-control and segmentation commands; on the message bus only READ,
   SUBSCRIBE and UNSUBSCRIBE requests without a body, "unsupported"
-  responses without a body, and two getter calls (RPC), each only with its
-  exact argument: `bleCentralGetBatteryService` (`0x2220`) with a remote id,
+  responses without a body, and four getter calls (RPC), each only with its
+  exact argument: `bleCentralGetBatteryService` (`0x2220`) and the remote's
+  standard and Bosch Device Information services (`0x221E`, `0x221F`), each
+  with a remote id,
   and `DriveUnit.getAssistModeStatistics` (`0x108C`) with a mode id (a
   ConfigId of 1-10 capitals or digits, taken from `activeAssistModes`
   `0x184E`). Anything else raises instead of being sent.
 - With `bike_files` on (the default), the two upload requests
-  (`uploadResourceMetadata` `0x22C2`, `uploadResource` `0x22C3`, with a
-  resource type and a file name the bike listed) and, on the bulk-transfer
+  (`uploadResourceMetadata` `0x22C2` for any of the five resource types,
+  `uploadResource` `0x22C3` only for statistic and collected data set, with
+  a file name the bike listed) and, on the bulk-transfer
   channels 2-5, ACCEPT, our COMPLETED(count) and INTERRUPT with a failure
   code. No data is ever sent on those channels. See section 4.
 - With the `sounds` option on (off by default), one more call:
@@ -103,22 +106,39 @@ Observed on the real bike:
 - Right after switching on, the bike answers both lists NOT_READY (the Flow
   app waits 30 s after connecting). The add-on asks again every 10 s, up to a
   minute.
-
 - A transfer left unconfirmed keeps the bike's uploads busy: every later
   request answers NOT_READY (seen with 0.13.0, which also left the list
   unconfirmed).
+- **A transfer ended with INTERRUPT(0) after all bytes keeps the file** and
+  leaves the bike free (2026-12-05: both files listed again with the same
+  size, no NOT_READY after, no new stored issue).
+- Asking for a data-set file closes that log: the next list shows a new,
+  empty file of the same type, named with the request time (Unix seconds).
+  A size of 0 marks the log still being written.
 
 So the automatic fetch (charging readings at most every 6 h, `read_when_seen`
-readings, and Read full details) confirms lists, takes each new or changed
+readings, and Read full details) confirms lists (statistic, collected data
+set, then developer log, user data and trusted data pack: those three listed
+only, never fetched), takes each new or changed statistic or data-set
 file in full and then ends its transfer with INTERRUPT(0) instead of our
-COMPLETED, then lists again to see whether the bike kept it (still to be
-confirmed on the real bike). Dated copies go to
+COMPLETED, then lists again to check the bike kept it. Dated copies go to
 `/share/bosch_ebike/bike_files/<bike>/` (newest 300); at start the page's
 values are rebuilt from them, and older copies in debug-capture run folders
 are moved there first (those folders get pruned).
 
 The live per-mode getter `0x108C` returned exactly the files' per-mode
 distances (1440, 14485, 62756, 73556 m on the real bike), plus energy.
+
+Data-set type `14342` (`0x3806`, first seen 2026-12-05) is the drive
+unit's tuning-detection record: one header per recording session (time,
+firmware, maximum assistance speed; on 2026-12-05 one came about 2.5 minutes
+after switch-on, with the bike standing still) and then, about every 2 s, the bus type
+`SpeedPredicted` (the live datapoint `0x1892`): the model's predicted speed
+(median and lower bound), motor torque (0.1 Nm, signed) and the measured
+speed (0.01 km/h) with a validity flag. The measured speed over a 102-minute
+ride adds up to 12.14 km against 12.10 km on the odometer. It has no
+cadence, rider power, altitude or position. The add-on only saves these
+files for now.
 
 `bikefiles.py` decodes only fields that matched values the bike reports over
 the message bus at the same time, or that several independent checks

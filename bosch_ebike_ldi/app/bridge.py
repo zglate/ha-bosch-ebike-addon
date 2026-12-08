@@ -2197,7 +2197,10 @@ class EbikeBridge:
             self._files_attach(w, "all" if fetch is True else fetch, keep)
 
     def _files_attach(self, w: dict, fetch, keep: bool = False) -> None:
-        w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET],
+        # The two known types first (and their files), then the other types'
+        # lists: names and sizes only, never fetched (mcsp.LIST_ONLY_TYPES).
+        w["files"] = {"types": [mcsp.RES_STATISTIC, mcsp.RES_COLLECTED_DATA_SET,
+                                *sorted(mcsp.LIST_ONLY_TYPES)],
                       "queue": [], "type": None, "busy": True, "deadline": None,
                       "fetch": fetch, "keep": keep}
         if w.get("outcome") == "replies":
@@ -2370,7 +2373,8 @@ class EbikeBridge:
                 job["answered"] = True
                 have = self._explorer_state.setdefault(addr, {}).get("files_have") or {}
                 job["queue"] = [n for n, s in files if s and mcsp._safe_name(n) and (
-                    job["fetch"] == "all" or (job["fetch"] and have.get(n) != s))]
+                    job["fetch"] == "all" or (job["fetch"] and have.get(n) != s))
+                ] if job["type"] in mcsp.FILE_TYPES else []
                 self._files_next(w)
             return
         path = self._files_save(addr, dp, name, data)

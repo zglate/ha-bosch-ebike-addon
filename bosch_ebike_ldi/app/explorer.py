@@ -719,8 +719,9 @@ class McspSession:
             except ValueError:
                 ids = []
             for remote in ids:
-                self._enqueue(mcsp.RPC, mcsp.GET_REMOTE_BATTERY, item["src"], item["phase"],
-                              body=mcsp.remote_id_body(remote))
+                for call in mcsp.REMOTE_ID_CALLS:          # battery, then the two DIS
+                    self._enqueue(mcsp.RPC, call, item["src"], item["phase"],
+                                  body=mcsp.remote_id_body(remote))
         if msg.status == 0 and item["dp"] == mcsp.ACTIVE_ASSIST_MODES and item["op"] == mcsp.READ:
             # Distance and energy per assist mode: one getter call per mode.
             try:
@@ -891,6 +892,19 @@ class McspSession:
             return
         remote = 0 if not body else mcsp.remote_ids(b"\x0a" + bytes([len(body)]) + body)[0]
         status_name = mcsp.STATUS_NAMES.get(msg.status, f"status_{msg.status}")
+        if item["dp"] != mcsp.GET_REMOTE_BATTERY:
+            # A remote's device information: recorded only (generic decode).
+            try:
+                value = decode_value(None, msg.body) if msg.status == 0 and msg.body else None
+            except Exception:                      # keep the raw bytes only
+                value = None
+            self._capture.event("datapoint", bike=self.address, id=f"0x{item['dp']:04X}",
+                                label=mcsp.REMOTE_ID_CALLS.get(item["dp"]), status=status_name,
+                                source=self._source(item), remote=remote, raw=msg.body.hex(),
+                                latency_ms=latency, value=value)
+            log.info("[%s] Wireless remote %d device information (0x%04X): %s", self.address,
+                     remote, item["dp"], status_name if msg.status else msg.body.hex() or "empty")
+            return
         level = error = None
         if msg.status == 0:
             try:

@@ -172,25 +172,37 @@ def test_only_setup_transport_commands_are_allowed():
         mcsp.check_outgoing(2, b"\x00")                       # resource channel
 
 
-# ── The one allowed call: a wireless remote's battery ───────────────────────
+# ── Getter calls: a wireless remote's battery and device information ────────
 
+REMOTE_GETTERS = [mcsp.GET_REMOTE_BATTERY, mcsp.GET_REMOTE_DIS, mcsp.GET_REMOTE_BOSCH_DIS]
+
+
+@pytest.mark.parametrize("dp", REMOTE_GETTERS)
 @pytest.mark.parametrize("remote", [0, 1, 7, 255])
-def test_the_remote_battery_getter_is_allowed_with_a_remote_id(remote):
-    mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.GET_REMOTE_BATTERY, 1,
-                                        body=mcsp.remote_id_body(remote)))
+def test_the_remote_getters_are_allowed_with_a_remote_id(dp, remote):
+    mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1, body=mcsp.remote_id_body(remote)))
 
 
+@pytest.mark.parametrize("dp", REMOTE_GETTERS)
 @pytest.mark.parametrize("body", [b"\x08\x01\x10\x01", b"\x10\x01", b"\x0a\x00",
                                   b"\x08\x80\x02", b"\x08"])
-def test_the_remote_battery_getter_is_refused_with_anything_else(body):
+def test_the_remote_getters_are_refused_with_anything_else(dp, body):
     with pytest.raises(mcsp.UnsafeFrame):
-        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.GET_REMOTE_BATTERY, 1, body=body))
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1, body=body))
 
 
-@pytest.mark.parametrize("dp", [0x2289, 0x2288, 0x220A, 0x220B, 0x2211, 0x221E, 0x2043])
+@pytest.mark.parametrize("dp", REMOTE_GETTERS)
+def test_the_remote_getters_are_never_writes(dp):
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.WRITE, dp, 1, body=mcsp.remote_id_body(1)))
+
+
+@pytest.mark.parametrize("dp", [0x2289, 0x2288, 0x220A, 0x220B, 0x2211, 0x2043,
+                                0x2334, 0x22C4, 0x2169])
 def test_every_other_call_is_still_refused(dp):
-    """Play sound, buzzer, connect/disconnect/clear remotes, device info,
-    simulated button presses: refused even with a harmless-looking argument."""
+    """Play sound, buzzer, connect/disconnect/clear remotes, simulated button
+    presses, the Kiox's own device-information call (argument unknown), a
+    trusted-data-pack request: refused even with a harmless-looking argument."""
     with pytest.raises(mcsp.UnsafeFrame):
         mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, dp, 1, body=mcsp.remote_id_body(1)))
     with pytest.raises(mcsp.UnsafeFrame):
@@ -304,11 +316,26 @@ def test_upload_requests_are_refused_unless_files_are_switched_on():
     mcsp.check_outgoing(1, one, files=True)
 
 
-@pytest.mark.parametrize("body", [mcsp.metadata_body(1), mcsp.metadata_body(4),    # dev log, TDP
+@pytest.mark.parametrize("kind", [0, 1, 2, 3, 4])
+def test_every_known_type_may_be_listed_with_files_on(kind):
+    listing = mcsp.request(mcsp.RPC, mcsp.UPLOAD_METADATA, 1, mcsp.metadata_body(kind))
+    mcsp.check_outgoing(1, listing, files=True)
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, listing)
+
+
+@pytest.mark.parametrize("body", [mcsp.metadata_body(5), mcsp.metadata_body(200),  # unknown types
                                   mcsp.metadata_body(2) + b"\x10\x02"])           # other destination
-def test_only_statistic_and_data_set_lists_are_asked_for(body):
+def test_no_other_list_is_asked_for(body):
     with pytest.raises(mcsp.UnsafeFrame):
         mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.UPLOAD_METADATA, 1, body), files=True)
+
+
+@pytest.mark.parametrize("kind", [1, 3, 4, 5])        # dev log, user data, trusted data pack
+def test_only_statistic_and_data_set_files_are_fetched(kind):
+    with pytest.raises(mcsp.UnsafeFrame):
+        mcsp.check_outgoing(1, mcsp.request(mcsp.RPC, mcsp.UPLOAD_RESOURCE, 1,
+                                            mcsp.resource_body(kind, "x_01.bin")), files=True)
 
 
 @pytest.mark.parametrize("name", ["", "../etc/passwd\n", "x" * 200])

@@ -204,9 +204,17 @@ SAFE_REQUESTS = {READ, SUBSCRIBE, UNSUBSCRIBE}
 # id (a ConfigId, at most 10 characters, e.g. "A100GAAAA0"). Any other call, or
 # any other argument, is refused.
 GET_REMOTE_BATTERY = 0x2220                    # RemoteControl.bleCentralGetBatteryService
+# The same remote's standard and Bosch Device Information services (maker,
+# model, serial, firmware): same argument as the battery getter. Defined in
+# the Flow app's bus table next to it; the app itself doesn't call them.
+GET_REMOTE_DIS = 0x221E                        # RemoteControl.bleCentralGetDeviceInformationService
+GET_REMOTE_BOSCH_DIS = 0x221F                  # ...GetBoschDeviceInformationService
+REMOTE_ID_CALLS = {GET_REMOTE_BATTERY: "RemoteControl.bleCentralGetBatteryService",
+                   GET_REMOTE_DIS: "RemoteControl.bleCentralGetDeviceInformationService",
+                   GET_REMOTE_BOSCH_DIS: "RemoteControl.bleCentralGetBoschDeviceInformationService"}
 GET_ASSIST_MODE_STATISTICS = 0x108C            # DriveUnit.getAssistModeStatistics
 ACTIVE_ASSIST_MODES = 0x184E                   # DriveUnit.activeAssistModes: [ConfigId]
-SAFE_CALLS = {GET_REMOTE_BATTERY, GET_ASSIST_MODE_STATISTICS}
+SAFE_CALLS = {*REMOTE_ID_CALLS, GET_ASSIST_MODE_STATISTICS}
 _MODE_ID = re.compile(rb"[A-Z0-9]{1,10}")
 REMOTE_DATABASE = 0x2210                       # RemoteControl.bleCentralDatabase
 REMOTE_BATTERY_CHANGED = 0x2221                # RemoteControl.bleCentralBatteryServiceChanged
@@ -415,14 +423,19 @@ def is_safe_play_sound(body: bytes) -> bool:
 # Large Binary Transport (LBT): the bike pushes a file to the app after the app
 # asks with an RPC; the transfer runs on MCSP channels 2-5. See
 # research/LBT_TRANSFER.md. Allowed with the option: the two "please upload"
-# RPCs for statistic / collected-data-set files, and on the LBT channels only
+# RPCs (a list of any of the five types; a file only of the statistic or
+# collected-data-set type), and on the LBT channels only
 # ACCEPT (offset 0) and INTERRUPT. Nothing that writes to or deletes on the bike.
 UPLOAD_READINESS = 0x22C1          # READY_FOR_UPLOAD 0 / NOT_READY 1
 UPLOAD_METADATA = 0x22C2           # bike pushes the list of files (to 0x4204)
 UPLOAD_RESOURCE = 0x22C3           # bike pushes one file (to 0x4207 / 0x4205)
 FILE_CALLS = {UPLOAD_METADATA, UPLOAD_RESOURCE}
-RES_COLLECTED_DATA_SET, RES_STATISTIC = 0, 2
-FILE_TYPES = {RES_COLLECTED_DATA_SET, RES_STATISTIC}
+RES_COLLECTED_DATA_SET, RES_DEV_LOG, RES_STATISTIC, RES_USER_DATA, RES_TRUSTED_DATA_PACK = range(5)
+FILE_TYPES = {RES_COLLECTED_DATA_SET, RES_STATISTIC}      # may be listed and fetched
+# Only ever listed (names and sizes): the Flow app has no handler for these,
+# and fetching a data-set file was seen to make the bike start a new log.
+LIST_ONLY_TYPES = {RES_DEV_LOG, RES_USER_DATA, RES_TRUSTED_DATA_PACK}
+LIST_TYPES = FILE_TYPES | LIST_ONLY_TYPES
 UPLOAD_RETURN = {0: "ACCEPTED", 1: "NOT_READY", 2: "DOES_NOT_EXIST", 3: "ERROR",
                  4: "ACCESS_DENIED", 5: "NO_CONTENT"}
 LBT_CHANNELS = {2, 3, 4, 5}
@@ -454,7 +467,7 @@ def _safe_name(name: str) -> bool:
 
 def is_safe_file_call(dp: int, body: bytes) -> bool:
     if dp == UPLOAD_METADATA:
-        return any(body == metadata_body(t) for t in FILE_TYPES)
+        return any(body == metadata_body(t) for t in LIST_TYPES)
     if dp == UPLOAD_RESOURCE:
         try:
             fields = _fields(body)
@@ -559,7 +572,7 @@ def check_outgoing(channel: int, payload: bytes, sounds: bool = False,
     if msg.kind == "request" and msg.op in SAFE_REQUESTS and not msg.body:
         return
     if msg.kind == "request" and msg.op == RPC and (
-            (msg.dst == GET_REMOTE_BATTERY and is_remote_id_body(msg.body))
+            (msg.dst in REMOTE_ID_CALLS and is_remote_id_body(msg.body))
             or (msg.dst == GET_ASSIST_MODE_STATISTICS and is_mode_id_body(msg.body))):
         return
     if sounds and msg.kind == "request" and msg.op == RPC and msg.dst == PLAY_SOUND \
